@@ -1,0 +1,10 @@
+/target/
+/dist/
+*.pm
+*.kdbx
+*.kdbx.key
+*.key
+*.1pux
+*.csv
+.env
+.DS_Store

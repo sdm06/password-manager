@@ -2,8 +2,6 @@ use super::{read_to_string_limited, MAX_IMPORT_BYTES};
 use crate::vault::Entry;
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
-#[cfg(test)]
-use std::io::Write;
 use std::{fs::File, io::Read, path::Path};
 
 #[derive(Deserialize)]
@@ -324,107 +322,5 @@ fn value_string(value: &serde_json::Value) -> String {
                 .to_owned()
         }
         _ => String::new(),
-    }
-}
-
-/// Write a synthetic 1PUX archive for tests and for exercising the importer.
-#[cfg(test)]
-fn write_test_1pux(path: &Path, data: &str) {
-    let file = File::create(path).unwrap();
-    let mut writer = zip::ZipWriter::new(file);
-    let options = zip::write::SimpleFileOptions::default()
-        .compression_method(zip::CompressionMethod::Deflated);
-    writer.start_file("export.data", options).unwrap();
-    writer.write_all(data.as_bytes()).unwrap();
-    writer.finish().unwrap();
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const SAMPLE: &str = r#"{
-      "accounts": [{
-        "attrs": {"accountName": "Test"},
-        "vaults": [{
-          "attrs": {"name": "Personal"},
-          "items": [{
-            "uuid": "item1",
-            "categoryUuid": "001",
-            "createdAt": 1614298956,
-            "updatedAt": 1635346445,
-            "state": "active",
-            "details": {
-              "loginFields": [
-                {"value": "alice", "designation": "username"},
-                {"value": "secret", "designation": "password"}
-              ],
-              "notesPlain": "a note",
-              "sections": [{
-                "title": "Security",
-                "name": "security",
-                "fields": [{
-                  "title": "one-time password",
-                  "id": "totp",
-                  "value": {"concealed": "otpauth://totp/example?secret=ABC"}
-                }, {
-                  "title": "PIN",
-                  "id": "pin",
-                  "value": {"concealed": "1234"}
-                }]
-              }]
-            },
-            "overview": {
-              "title": "Example",
-              "url": "https://example.test",
-              "urls": []
-            }
-          }, {
-            "uuid": "item2",
-            "categoryUuid": "005",
-            "state": "archived",
-            "details": {"password": "old-secret", "notesPlain": ""},
-            "overview": {"title": "Old Password", "url": "", "urls": []}
-          }]
-        }]
-      }]
-    }"#;
-
-    #[test]
-    fn imports_1password_export_data() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("export.data.json");
-        std::fs::write(&path, SAMPLE).unwrap();
-
-        let (entries, warnings) = import_json(&path).unwrap();
-        assert_eq!(entries.len(), 2);
-        assert_eq!(entries[0].name, "Example");
-        assert_eq!(entries[0].username, "alice");
-        assert_eq!(entries[0].password, "secret");
-        assert_eq!(entries[0].vault, "Personal");
-        assert!(entries[0].note.contains("a note"));
-        assert!(entries[0].note.contains("PIN: 1234"));
-        assert!(entries[0].totp.contains("otpauth://totp/"));
-        assert_eq!(entries[1].password, "old-secret");
-        assert!(warnings.iter().any(|warning| warning.contains("archived")));
-    }
-
-    #[test]
-    fn imports_1pux_zip() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("export.1pux");
-        write_test_1pux(&path, SAMPLE);
-
-        let (entries, _) = import_1pux(&path).unwrap();
-        assert_eq!(entries.len(), 2);
-        assert_eq!(entries[0].name, "Example");
-    }
-
-    #[test]
-    fn rejects_invalid_1pux() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("bad.1pux");
-        std::fs::write(&path, b"not a zip").unwrap();
-        assert!(import_1pux(&path).is_err());
     }
 }

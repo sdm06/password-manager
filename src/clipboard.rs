@@ -40,15 +40,3 @@ pub fn hash_text(text: &str) -> u64 {
     text.hash(&mut hasher);
     hasher.finish()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn hashes_are_stable_and_distinguish_values() {
-        assert_eq!(hash_text("secret"), hash_text("secret"));
-        assert_ne!(hash_text("secret"), hash_text("secret2"));
-        assert_ne!(hash_text(""), hash_text("secret"));
-    }
-}

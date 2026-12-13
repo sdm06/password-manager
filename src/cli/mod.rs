@@ -1,13 +1,15 @@
+mod prompt;
+mod report;
+
 use crate::{
     clipboard, generator,
-    importers::{self, ImportFormat, ImportRequest},
-    paths, proton_csv,
-    vault::{self, Entry, Vault},
+    importers::{self, proton_csv, ImportFormat, ImportRequest},
+    paths,
+    vault::{self, Entry},
 };
 use anyhow::{bail, Context, Result};
 use clap::{Subcommand, ValueEnum};
 use std::{
-    io::{self, Write},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -123,24 +125,23 @@ impl CopyField {
 pub fn run(command: Command, path: &Path) -> Result<()> {
     match command {
         Command::Init => {
-            let password = prompt_new_password()?;
+            let password = prompt::new_master_password()?;
             vault::create(path, password.as_str())?;
             println!("Created encrypted vault at {}", path.display());
         }
         Command::Add { title, url } => {
-            let password = prompt_master_password()?;
+            let password = prompt::master_password()?;
             let mut data = vault::load(path, password.as_str())?;
-            let username = prompt_visible("Username or email (optional): ")?;
+            let username = prompt::visible("Username or email (optional): ")?;
             let secret = rpassword::prompt_password("Password: ")?;
             let mut entry = Entry::new_login(title, url, username, secret);
-            let note = prompt_visible("Note (optional): ")?;
-            entry.note = note;
+            entry.note = prompt::visible("Note (optional): ")?;
             data.entries.push(entry);
             vault::save(path, &data, password.as_str())?;
             println!("Entry added.");
         }
         Command::List => {
-            let password = prompt_master_password()?;
+            let password = prompt::master_password()?;
             let data = vault::load(path, password.as_str())?;
             if data.entries.is_empty() {
                 println!("Vault is empty.");
@@ -154,7 +155,7 @@ pub fn run(command: Command, path: &Path) -> Result<()> {
             }
         }
         Command::Show { id, reveal } => {
-            let password = prompt_master_password()?;
+            let password = prompt::master_password()?;
             let data = vault::load(path, password.as_str())?;
             let entry = find_entry(&data, &id)?;
             println!("Title: {}", entry.name);
@@ -179,21 +180,19 @@ pub fn run(command: Command, path: &Path) -> Result<()> {
             }
         }
         Command::Edit { id } => {
-            let password = prompt_master_password()?;
+            let password = prompt::master_password()?;
             let mut data = vault::load(path, password.as_str())?;
             let entry = data
-                .entries
-                .iter_mut()
-                .find(|entry| entry.id == id)
+                .find_mut(&id)
                 .with_context(|| format!("no entry with ID {id}"))?;
 
-            let title = prompt_visible_default("Title", &entry.name)?;
-            let url = prompt_visible_default("URL", &entry.url)?;
-            let username = prompt_visible_default("Username", &entry.username)?;
-            let email = prompt_visible_default("Email", &entry.email)?;
-            let new_password = prompt_optional_secret("New password (blank keeps current): ")?;
-            let new_totp = prompt_optional_secret("New TOTP (blank keeps current): ")?;
-            let note = prompt_visible_default("Note", &entry.note)?;
+            let title = prompt::visible_default("Title", &entry.name)?;
+            let url = prompt::visible_default("URL", &entry.url)?;
+            let username = prompt::visible_default("Username", &entry.username)?;
+            let email = prompt::visible_default("Email", &entry.email)?;
+            let new_password = prompt::optional_secret("New password (blank keeps current): ")?;
+            let new_totp = prompt::optional_secret("New TOTP (blank keeps current): ")?;
+            let note = prompt::visible_default("Note", &entry.note)?;
 
             entry.name = title;
             entry.url = url;
@@ -211,25 +210,15 @@ pub fn run(command: Command, path: &Path) -> Result<()> {
             println!("Entry updated.");
         }
         Command::Remove { id, yes } => {
-            let password = prompt_master_password()?;
+            let password = prompt::master_password()?;
             let mut data = vault::load(path, password.as_str())?;
-            let index = data
-                .entries
-                .iter()
-                .position(|entry| entry.id == id)
-                .with_context(|| format!("no entry with ID {id}"))?;
-            let name = data.entries[index].name.clone();
-            if !yes {
-                eprint!("Delete {name:?} permanently? [y/N] ");
-                io::stderr().flush()?;
-                let mut answer = String::new();
-                io::stdin().read_line(&mut answer)?;
-                if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
-                    println!("Cancelled.");
-                    return Ok(());
-                }
+            let name = find_entry(&data, &id)?.name.clone();
+            if !yes && !prompt::confirm(&format!("Delete {name:?} permanently?"))? {
+                println!("Cancelled.");
+                return Ok(());
             }
-            data.entries.remove(index);
+            data.remove(&id)
+                .with_context(|| format!("no entry with ID {id}"))?;
             vault::save(path, &data, password.as_str())?;
             println!("Entry deleted.");
         }
@@ -263,7 +252,7 @@ pub fn run(command: Command, path: &Path) -> Result<()> {
             field,
             clear_after,
         } => {
-            let password = prompt_master_password()?;
+            let password = prompt::master_password()?;
             let data = vault::load(path, password.as_str())?;
             let entry = find_entry(&data, &id)?;
             let value = match field {
@@ -286,12 +275,12 @@ pub fn run(command: Command, path: &Path) -> Result<()> {
         } => {
             let file = paths::expand_tilde_path(file);
             let keyfile = keyfile.map(paths::expand_tilde_path);
-            let detected = if format == ImportFormat::Auto {
+            let format = if format == ImportFormat::Auto {
                 importers::detect_format(&file)?
             } else {
                 format
             };
-            let source_password = if detected == ImportFormat::KeePass {
+            let source_password = if format == ImportFormat::KeePass {
                 let password = Zeroizing::new(rpassword::prompt_password(
                     "KeePass database password (blank if none): ",
                 )?);
@@ -303,36 +292,27 @@ pub fn run(command: Command, path: &Path) -> Result<()> {
             } else {
                 None
             };
-            let summary = importers::import(ImportRequest {
-                path: &file,
-                format,
-                password: source_password.as_ref().map(|password| password.as_str()),
-                keyfile: keyfile.as_deref(),
-            })?;
-            let count = summary.entries.len();
-            let password = prompt_master_password()?;
-            let mut data = vault::load(path, password.as_str())?;
-            data.entries.extend(summary.entries);
-            vault::save(path, &data, password.as_str())?;
-            println!("Imported {count} entries as {}.", summary.format.label());
-            for warning in summary.warnings {
-                eprintln!("warning: {warning}");
-            }
+            import_into_vault(
+                path,
+                ImportRequest {
+                    path: &file,
+                    format,
+                    password: source_password.as_ref().map(|password| password.as_str()),
+                    keyfile: keyfile.as_deref(),
+                },
+            )?;
         }
         Command::ImportProton { file } => {
             let file = paths::expand_tilde_path(file);
-            let summary = importers::import(ImportRequest {
-                path: &file,
-                format: ImportFormat::ProtonPassCsv,
-                password: None,
-                keyfile: None,
-            })?;
-            let count = summary.entries.len();
-            let password = prompt_master_password()?;
-            let mut data = vault::load(path, password.as_str())?;
-            data.entries.extend(summary.entries);
-            vault::save(path, &data, password.as_str())?;
-            println!("Imported {count} entries from Proton Pass CSV.");
+            import_into_vault(
+                path,
+                ImportRequest {
+                    path: &file,
+                    format: ImportFormat::ProtonPassCsv,
+                    password: None,
+                    keyfile: None,
+                },
+            )?;
         }
         Command::ExportProton { file, yes } => {
             let file = paths::expand_tilde_path(file);
@@ -346,154 +326,49 @@ pub fn run(command: Command, path: &Path) -> Result<()> {
                 eprintln!(
                     "Spreadsheet apps may execute cells beginning with =, +, -, or @; open the file with care."
                 );
-                eprint!("Write it to {}? [y/N] ", file.display());
-                io::stderr().flush()?;
-                let mut answer = String::new();
-                io::stdin().read_line(&mut answer)?;
-                if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
+                if !prompt::confirm(&format!("Write it to {}?", file.display()))? {
                     println!("Export cancelled.");
                     return Ok(());
                 }
             }
-            let password = prompt_master_password()?;
-            let data: Vault = vault::load(path, password.as_str())?;
+            let password = prompt::master_password()?;
+            let data = vault::load(path, password.as_str())?;
             proton_csv::export_proton_csv(&file, &data)?;
             println!(
                 "Exported plaintext CSV to {}. Store it securely and delete it when no longer needed.",
                 file.display()
             );
         }
-        Command::Status { format } => {
-            print_status(path, format)?;
-        }
-        Command::Inspect => {
-            let metadata = vault::inspect(path)?;
-            println!("Path: {}", path.display());
-            println!("Format: {}", metadata.format);
-            println!("Version: {}", metadata.version);
-            println!(
-                "KDF: {} (memory {} KiB, iterations {}, lanes {})",
-                metadata.kdf_name,
-                metadata.kdf_memory_kib,
-                metadata.kdf_iterations,
-                metadata.kdf_lanes
-            );
-            println!(
-                "Salt: {} bytes; nonce: {} bytes; ciphertext: {} bytes; file: {} bytes",
-                metadata.salt_bytes,
-                metadata.nonce_bytes,
-                metadata.ciphertext_bytes,
-                metadata.file_bytes
-            );
-            if let Some(mode) = metadata.unix_mode {
-                println!("Unix mode: {mode:04o}");
-            }
-            if metadata.permissions_restricted == Some(false) {
-                eprintln!("warning: vault permissions allow group or other access; use chmod 600");
-            }
-            if metadata.version < vault::CURRENT_VERSION {
-                println!(
-                    "Note: legacy vault version {}; the next save upgrades it to version {}.",
-                    metadata.version,
-                    vault::CURRENT_VERSION
-                );
-            }
-        }
+        Command::Status { format } => report::print_status(path, format)?,
+        Command::Inspect => report::print_inspect(path)?,
     }
     Ok(())
 }
 
-fn find_entry<'a>(vault: &'a Vault, id: &str) -> Result<&'a Entry> {
+/// Import entries and append them to the vault, prompting for the master
+/// password only after the source file has been parsed successfully.
+fn import_into_vault(vault_path: &Path, request: ImportRequest<'_>) -> Result<()> {
+    let summary = importers::import(request)?;
+    let count = summary.entries.len();
+    let format = summary.format;
+    let warnings = summary.warnings;
+
+    let password = prompt::master_password()?;
+    let mut data = vault::load(vault_path, password.as_str())?;
+    data.extend(summary.entries);
+    vault::save(vault_path, &data, password.as_str())?;
+
+    println!("Imported {count} entries as {}.", format.label());
+    for warning in warnings {
+        eprintln!("warning: {warning}");
+    }
+    Ok(())
+}
+
+fn find_entry<'a>(vault: &'a vault::Vault, id: &str) -> Result<&'a Entry> {
     vault
-        .entries
-        .iter()
-        .find(|entry| entry.id == id)
+        .find(id)
         .with_context(|| format!("no entry with ID {id}"))
-}
-
-fn print_status(path: &Path, format: StatusFormat) -> Result<()> {
-    if !path.exists() {
-        let text = "pm  missing";
-        let tooltip = format!("No vault at {}. Run `pm init`.", path.display());
-        match format {
-            StatusFormat::Text => println!("{text} · {tooltip}"),
-            StatusFormat::Json => println!(
-                "{}",
-                serde_json::json!({
-                    "text": text,
-                    "tooltip": tooltip,
-                    "class": "missing",
-                    "path": path.display().to_string(),
-                    "exists": false,
-                })
-            ),
-        }
-        return Ok(());
-    }
-
-    let metadata = match vault::inspect(path) {
-        Ok(metadata) => metadata,
-        Err(error) => {
-            if matches!(format, StatusFormat::Json) {
-                println!(
-                    "{}",
-                    serde_json::json!({
-                        "text": "pm  error",
-                        "tooltip": format!("{error:#}"),
-                        "class": "error",
-                        "path": path.display().to_string(),
-                        "exists": true,
-                    })
-                );
-                return Ok(());
-            }
-            return Err(error);
-        }
-    };
-
-    let mode = metadata
-        .unix_mode
-        .map(|mode| format!("{mode:04o}"))
-        .unwrap_or_else(|| "n/a".to_owned());
-    let legacy = metadata.version < vault::CURRENT_VERSION;
-    let insecure = metadata.permissions_restricted == Some(false);
-    let (text, class) = if legacy {
-        ("pm  upgrade", "legacy")
-    } else if insecure {
-        ("pm  insecure", "insecure")
-    } else {
-        ("pm  locked", "locked")
-    };
-    let tooltip = format!(
-        "{} · vault v{} · mode {} · {} bytes",
-        path.display(),
-        metadata.version,
-        mode,
-        metadata.file_bytes
-    );
-
-    match format {
-        StatusFormat::Text => println!(
-            "{text} · v{} · mode {mode} · {}",
-            metadata.version,
-            path.display()
-        ),
-        StatusFormat::Json => println!(
-            "{}",
-            serde_json::json!({
-                "text": text,
-                "tooltip": tooltip,
-                "class": class,
-                "path": path.display().to_string(),
-                "exists": true,
-                "version": metadata.version,
-                "legacy": legacy,
-                "permissions": mode,
-                "restricted": metadata.permissions_restricted,
-            })
-        ),
-    }
-    Ok(())
 }
 
 fn copy_with_autoclear(value: &str, label: &str, clear_after: u64) -> Result<()> {
@@ -511,55 +386,4 @@ fn copy_with_autoclear(value: &str, label: &str, clear_after: u64) -> Result<()>
         Err(error) => eprintln!("warning: could not clear the clipboard: {error:#}"),
     }
     Ok(())
-}
-
-fn prompt_visible(prompt: &str) -> Result<String> {
-    print!("{prompt}");
-    io::stdout().flush()?;
-    let mut value = String::new();
-    io::stdin().read_line(&mut value)?;
-    Ok(value.trim_end_matches(['\r', '\n']).to_owned())
-}
-
-fn prompt_visible_default(label: &str, current: &str) -> Result<String> {
-    let value = prompt_visible(&format!("{label} [{current}]: "))?;
-    if value.is_empty() {
-        Ok(current.to_owned())
-    } else {
-        Ok(value)
-    }
-}
-
-fn prompt_optional_secret(prompt: &str) -> Result<Option<String>> {
-    let value = rpassword::prompt_password(prompt)?;
-    if value.is_empty() {
-        Ok(None)
-    } else {
-        Ok(Some(value))
-    }
-}
-
-fn prompt_master_password() -> Result<Zeroizing<String>> {
-    Ok(Zeroizing::new(rpassword::prompt_password(
-        "Master password: ",
-    )?))
-}
-
-fn prompt_new_password() -> Result<Zeroizing<String>> {
-    let password = Zeroizing::new(rpassword::prompt_password("New master password: ")?);
-    if password.len() < 12 {
-        bail!("master password must be at least 12 bytes long");
-    }
-    let strength = generator::strength(password.as_str());
-    if strength.score < 3 {
-        eprintln!(
-            "warning: this master password looks {} ({} bits estimated); consider a longer one",
-            strength.label, strength.bits
-        );
-    }
-    let confirmation = Zeroizing::new(rpassword::prompt_password("Confirm master password: ")?);
-    if password.as_str() != confirmation.as_str() {
-        bail!("master passwords do not match");
-    }
-    Ok(password)
 }

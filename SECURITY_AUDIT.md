@@ -56,7 +56,7 @@ Out of scope for this release: malware on the unlocked machine, compromised OS/k
 
 ## Adversarial test results
 
-`cargo test` runs 38 tests. Security-relevant coverage:
+`cargo test` runs 40 tests: focused white-box unit tests plus integration tests under `tests/`. Security-relevant coverage:
 
 - Round-trip encryption/decryption and wrong-password rejection.
 - Legacy v1 vault load.

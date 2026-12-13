@@ -1,6 +1,6 @@
-use super::{check_file_size, ImportFormat};
+use super::{check_file_size, columns::ColumnIndex, ImportFormat};
 use crate::vault::Entry;
-use ::csv::{ReaderBuilder, StringRecord};
+use ::csv::ReaderBuilder;
 use anyhow::{bail, Context, Result};
 use std::path::Path;
 
@@ -14,8 +14,8 @@ pub fn detect_csv_format(path: &Path) -> Result<ImportFormat> {
         .from_path(path)
         .with_context(|| format!("cannot open CSV file {}", path.display()))?;
     let headers = reader.headers().context("CSV is missing a header row")?;
-    let names: Vec<String> = headers.iter().map(normalize).collect();
-    let has = |name: &str| names.iter().any(|candidate| candidate == name);
+    let columns = ColumnIndex::new(headers);
+    let has = |name: &str| columns.position(&[name]).is_some();
 
     if has("autofillurls")
         || has("createtime")
@@ -38,9 +38,9 @@ pub fn import_generic_csv(path: &Path) -> Result<Vec<Entry>> {
         .headers()
         .context("CSV is missing a header row")?
         .clone();
-    let indexes = HeaderIndexes::new(&headers);
-    if indexes.get(&["name", "title", "account"]).is_none()
-        && indexes.get(&["password", "loginpassword"]).is_none()
+    let columns = ColumnIndex::new(&headers);
+    if columns.position(&["name", "title", "account"]).is_none()
+        && columns.position(&["password", "loginpassword"]).is_none()
     {
         bail!("CSV has no recognizable name/title or password column");
     }
@@ -51,7 +51,7 @@ pub fn import_generic_csv(path: &Path) -> Result<Vec<Entry>> {
         if row.iter().all(str::is_empty) {
             continue;
         }
-        let get = |names: &[&str]| indexes.value(&row, names);
+        let get = |names: &[&str]| columns.value(&row, names);
         let password = get(&["password", "loginpassword"]).to_owned();
         let username = get(&["username", "loginname", "loginusername", "user"])
             .trim()
@@ -86,14 +86,7 @@ pub fn import_generic_csv(path: &Path) -> Result<Vec<Entry>> {
         entry.kind = kind;
         entry.email = get(&["email"]).trim().to_owned();
         entry.note = get(&["note", "notes", "comments", "extra", "loginnotes"]).to_owned();
-        let bitwarden_fields = get(&["fields"]).trim();
-        if !bitwarden_fields.is_empty() {
-            if !entry.note.is_empty() {
-                entry.note.push_str("\n\n");
-            }
-            entry.note.push_str("Imported custom fields: ");
-            entry.note.push_str(bitwarden_fields);
-        }
+        append_custom_fields(&mut entry, get(&["fields"]).trim());
         entry.totp = get(&["totp", "otp", "logintotp", "otpauth"])
             .trim()
             .to_owned();
@@ -119,137 +112,15 @@ pub fn import_generic_csv(path: &Path) -> Result<Vec<Entry>> {
     Ok(entries)
 }
 
-fn normalize(value: &str) -> String {
-    value
-        .trim()
-        .chars()
-        .filter(|character| character.is_ascii_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .collect()
-}
-
-struct HeaderIndexes {
-    headers: Vec<String>,
-}
-
-impl HeaderIndexes {
-    fn new(headers: &StringRecord) -> Self {
-        Self {
-            headers: headers.iter().map(normalize).collect(),
-        }
+/// Bitwarden keeps custom fields in a JSON-ish `fields` column. Preserve them
+/// as readable text rather than dropping data the user may still need.
+fn append_custom_fields(entry: &mut Entry, fields: &str) {
+    if fields.is_empty() {
+        return;
     }
-
-    fn get(&self, names: &[&str]) -> Option<usize> {
-        self.headers
-            .iter()
-            .position(|header| names.iter().any(|name| header == &normalize(name)))
+    if !entry.note.is_empty() {
+        entry.note.push_str("\n\n");
     }
-
-    fn value<'a>(&self, row: &'a StringRecord, names: &[&str]) -> &'a str {
-        self.get(names)
-            .and_then(|index| row.get(index))
-            .unwrap_or_default()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn import(text: &str) -> Vec<Entry> {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("import.csv");
-        std::fs::write(&path, text).unwrap();
-        import_generic_csv(&path).unwrap()
-    }
-
-    #[test]
-    fn imports_bitwarden_csv() {
-        let entries = import(
-            "folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\nWork,0,login,GitHub,dev account,,0,https://github.com,alice,secret,otpauth://totp/x\n",
-        );
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].name, "GitHub");
-        assert_eq!(entries[0].username, "alice");
-        assert_eq!(entries[0].password, "secret");
-        assert_eq!(entries[0].url, "https://github.com");
-        assert_eq!(entries[0].vault, "Work");
-        assert_eq!(entries[0].totp, "otpauth://totp/x");
-    }
-
-    #[test]
-    fn imports_lastpass_csv() {
-        let entries = import(
-            "url,username,password,totp,extra,name,grouping,fav\nhttps://mail.example,alice,secret,,note,Mail,Personal,0\n",
-        );
-        assert_eq!(entries[0].name, "Mail");
-        assert_eq!(entries[0].note, "note");
-        assert_eq!(entries[0].vault, "Personal");
-    }
-
-    #[test]
-    fn imports_chrome_csv() {
-        let entries = import(
-            "name,url,username,password,note\nExample,https://example.test,alice,secret,a note\n",
-        );
-        assert_eq!(entries[0].name, "Example");
-        assert_eq!(entries[0].note, "a note");
-    }
-
-    #[test]
-    fn imports_keepass_csv_headers() {
-        let entries = import(
-            "Account,Login Name,Password,Web Site,Comments\nExample,alice,secret,https://example.test,note\n",
-        );
-        assert_eq!(entries[0].name, "Example");
-        assert_eq!(entries[0].username, "alice");
-        assert_eq!(entries[0].url, "https://example.test");
-        assert_eq!(entries[0].note, "note");
-    }
-
-    #[test]
-    fn imports_one_password_csv_headers() {
-        let entries = import(
-            "Title,Url,Username,Password,OTPAuth,Favorite,Archived,Tags,Notes\nExample,https://example.test,alice,secret,otpauth://totp/x,false,false,Work,note\n",
-        );
-        assert_eq!(entries[0].name, "Example");
-        assert_eq!(entries[0].totp, "otpauth://totp/x");
-        assert_eq!(entries[0].vault, "Work");
-        assert_eq!(entries[0].note, "note");
-    }
-
-    #[test]
-    fn detects_proton_pass_csv() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("proton.csv");
-        std::fs::write(
-            &path,
-            "type,name,url,autofillUrls,email,username,password,note,totp,createTime,modifyTime,vault\nlogin,Mail,https://mail.example,,alice@example.com,alice,secret,,,1,2,Personal\n",
-        )
-        .unwrap();
-        assert_eq!(
-            detect_csv_format(&path).unwrap(),
-            ImportFormat::ProtonPassCsv
-        );
-    }
-
-    #[test]
-    fn detects_generic_csv() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("chrome.csv");
-        std::fs::write(
-            &path,
-            "name,url,username,password,note\nExample,https://example.test,alice,secret,note\n",
-        )
-        .unwrap();
-        assert_eq!(detect_csv_format(&path).unwrap(), ImportFormat::GenericCsv);
-    }
-
-    #[test]
-    fn skips_empty_rows_and_uses_fallbacks() {
-        let entries =
-            import("name,url,username,password\n,,,\n,https://example.test,alice,secret\n");
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].name, "https://example.test");
-    }
+    entry.note.push_str("Imported custom fields: ");
+    entry.note.push_str(fields);
 }

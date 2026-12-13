@@ -12,6 +12,24 @@ A local-first password manager for macOS, Linux, and Windows, written in Rust. I
 - **Small, inspectable format:** the payload is versioned JSON. The public envelope contains only format/KDF parameters, salt, nonce, and ciphertext. The v2 header is authenticated as AEAD data.
 - **Restrained terminal aesthetic:** charcoal surfaces, warm amber and muted blue accents, monospace labels; no neon-green hacker cliché.
 
+## Project layout
+
+```text
+src/
+  main.rs            binary entry point and global --vault handling
+  cli/               subcommands, prompts, and status/inspect reporting
+  gui/               eframe app, views, dialogs, forms, theme, widgets
+  importers/         every import adapter, shared CSV columns, Proton CSV export
+  vault/             data model, envelope crypto, storage, white-box tests
+  clipboard.rs       clipboard copy and safe auto-clear
+  file_io.rs         atomic, owner-only file writes for vaults and exports
+  generator.rs       password generation and strength estimation
+  paths.rs           ~ expansion for user-supplied paths
+tests/               public-API integration tests
+```
+
+Import and export adapters live together in `src/importers/`; the GUI and CLI only consume the shared `vault`, `generator`, `clipboard`, and `importers` modules.
+
 ## Features
 
 - Create, unlock, search, edit, and delete entries in the GUI.

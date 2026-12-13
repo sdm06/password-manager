@@ -1,9 +1,11 @@
+mod columns;
 pub mod csv;
 pub mod keepass;
 pub mod one_password;
 pub mod pass;
+pub mod proton_csv;
 
-use crate::{proton_csv, vault::Entry};
+use crate::vault::Entry;
 use anyhow::{bail, Context, Result};
 use clap::ValueEnum;
 use std::{fs::File, io::Read, path::Path};
@@ -171,11 +173,7 @@ pub(crate) fn check_file_size(path: &Path) -> Result<()> {
 pub(crate) fn read_limited(path: &Path) -> Result<Vec<u8>> {
     check_file_size(path)?;
     let file = File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
-    let mut bytes = Vec::with_capacity(
-        std::fs::metadata(path)
-            .map(|metadata| metadata.len() as usize)
-            .unwrap_or_default(),
-    );
+    let mut bytes = Vec::new();
     file.take(MAX_IMPORT_BYTES + 1)
         .read_to_end(&mut bytes)
         .with_context(|| format!("cannot read {}", path.display()))?;

@@ -23,11 +23,7 @@ pub fn import_pass_store(root: &Path) -> Result<(Vec<Entry>, Vec<String>)> {
     let mut warnings = Vec::new();
     for path in files {
         match decrypt_file(&path) {
-            Ok(text) => {
-                if let Some(entry) = parse_pass_entry(&text, root, &path) {
-                    entries.push(entry);
-                }
-            }
+            Ok(text) => entries.push(parse_entry(&text, root, &path)),
             Err(error) => warnings.push(format!(
                 "{}: {error:#}",
                 path.strip_prefix(root).unwrap_or(&path).display()
@@ -98,7 +94,12 @@ fn decrypt_file(path: &Path) -> Result<String> {
     String::from_utf8(output.stdout).context("decrypted pass entry is not valid UTF-8")
 }
 
-fn parse_pass_entry(text: &str, root: &Path, path: &Path) -> Option<Entry> {
+/// Parse the decrypted contents of a single `pass` file.
+///
+/// The entry name is derived from the file path relative to the store root;
+/// simple `key: value` lines are mapped onto the usual fields and anything
+/// else is kept in the note.
+pub fn parse_entry(text: &str, root: &Path, path: &Path) -> Entry {
     let mut lines = text.lines();
     let password = lines.next().unwrap_or_default().to_owned();
     let relative = path.strip_prefix(root).unwrap_or(path);
@@ -163,40 +164,5 @@ fn parse_pass_entry(text: &str, root: &Path, path: &Path) -> Option<Entry> {
     entry.note = note;
     entry.totp = totp;
     entry.vault = "pass".to_owned();
-    Some(entry)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_pass_entry_metadata() {
-        let entry = parse_pass_entry(
-            "secret\nusername: alice\nemail: alice@example.test\nurl: https://example.test\notpauth://totp/example?secret=ABC\nnotes: first line\nsecond line\n",
-            Path::new("/store"),
-            Path::new("/store/Work/Example.gpg"),
-        )
-        .unwrap();
-        assert_eq!(entry.name, "Work / Example");
-        assert_eq!(entry.password, "secret");
-        assert_eq!(entry.username, "alice");
-        assert_eq!(entry.email, "alice@example.test");
-        assert_eq!(entry.url, "https://example.test");
-        assert!(entry.totp.starts_with("otpauth://"));
-        assert!(entry.note.contains("first line"));
-        assert!(entry.note.contains("second line"));
-    }
-
-    #[test]
-    fn uses_a_readable_name_for_top_level_entries() {
-        let entry = parse_pass_entry(
-            "secret\n",
-            Path::new("/store"),
-            Path::new("/store/Example.gpg"),
-        )
-        .unwrap();
-        assert_eq!(entry.name, "Example");
-        assert_eq!(entry.vault, "pass");
-    }
+    entry
 }

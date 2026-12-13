@@ -13,7 +13,7 @@ The same ideas apply to other Wayland compositors, but paths and commands below 
   pm init
   ```
 
-  The script installs to `~/.local/bin` by default. Omarchy keeps that directory on `PATH`. For a different location use `./scripts/install.sh --prefix DIR`; `--system` installs to `/usr/local/bin`.
+  The script installs to `~/.local/bin` by default. Omarchy keeps that directory on `PATH`. For a different location use `./scripts/install.sh --prefix DIR`; `--system` installs to `/usr/local/bin`. Add `--cli-only` to skip the GUI and its windowing/graphics dependencies.
 
 - `pm` uses Argon2id + XChaCha20-Poly1305 and a local vault file. The default Linux vault is under `~/.local/share/pm/`. Set `PM_VAULT` once instead of repeating `--vault`:
 

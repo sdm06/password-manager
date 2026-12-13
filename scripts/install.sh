@@ -3,16 +3,18 @@ set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 PREFIX=${PREFIX:-"$HOME/.local/bin"}
+CLI_ONLY=0
 
 usage() {
     cat <<EOF
-usage: $0 [--prefix DIR] [--system]
+usage: $0 [--prefix DIR] [--system] [--cli-only]
 
 Build pm in release mode and install the command.
 
 Options:
   --prefix DIR   Install to DIR (default: ~/.local/bin)
   --system       Install to /usr/local/bin
+  --cli-only     Build without the GUI (no windowing or graphics dependencies)
   -h, --help     Show this help
 EOF
 }
@@ -34,6 +36,10 @@ while [ $# -gt 0 ]; do
             ;;
         --system)
             PREFIX=/usr/local/bin
+            shift
+            ;;
+        --cli-only)
+            CLI_ONLY=1
             shift
             ;;
         -h|--help)
@@ -59,7 +65,11 @@ if ! command -v cargo >/dev/null 2>&1; then
 fi
 
 cd "$ROOT"
-cargo build --release --locked
+if [ "$CLI_ONLY" -eq 1 ]; then
+    cargo build --release --locked --no-default-features
+else
+    cargo build --release --locked
+fi
 if ! mkdir -p "$PREFIX"; then
     echo "cannot create $PREFIX" >&2
     echo "try a writable prefix, or install manually with:" >&2

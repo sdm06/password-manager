@@ -37,5 +37,7 @@ jobs:
         run: cargo test --locked --target ${{ matrix.target }}
       - name: Clippy
         run: cargo clippy --locked --all-targets --target ${{ matrix.target }} -- -D warnings
+      - name: Clippy (CLI only)
+        run: cargo clippy --locked --all-targets --no-default-features --target ${{ matrix.target }} -- -D warnings
       - name: Build release
         run: cargo build --locked --release --target ${{ matrix.target }}

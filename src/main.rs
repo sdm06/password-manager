@@ -1,6 +1,8 @@
 use anyhow::Result;
 use clap::Parser;
-use pm::{cli, gui, vault};
+#[cfg(feature = "gui")]
+use pm::gui;
+use pm::{cli, vault};
 use std::path::PathBuf;
 
 #[derive(Debug, Parser)]
@@ -23,6 +25,14 @@ fn main() -> Result<()> {
 
     match args.command {
         Some(command) => cli::run(command, &path),
+        #[cfg(feature = "gui")]
         None => gui::run(path),
+        #[cfg(not(feature = "gui"))]
+        None => {
+            use clap::CommandFactory;
+            Args::command().print_help()?;
+            println!();
+            Ok(())
+        }
     }
 }

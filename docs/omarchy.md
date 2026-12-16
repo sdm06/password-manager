@@ -1,61 +1,87 @@
 # Omarchy, Hyprland, Quickshell, and system-wide integration
 
-This document targets **Omarchy 4 (Quattro) and later**, where the bar, launcher, menus, notifications, on-screen displays, panels, lock screen, and polkit agent run inside the Quickshell-based Omarchy shell. Omarchy 3.x used Waybar and separate components; those Waybar recipes are not used here.
+This document targets **Omarchy 4 (Quattro) and later**, where the bar,
+launcher, menus, notifications, on-screen displays, lock screen, and polkit
+agent run inside the Quickshell-based Omarchy shell. Omarchy 3.x used Waybar and
+separate components; those recipes are not used here.
 
-The same ideas apply to other Wayland compositors, but paths and commands below assume Omarchy defaults.
+The integration lives in [`integrations/omarchy/`](../integrations/omarchy/).
+Install it with:
 
-## Available today
+```sh
+./scripts/install-omarchy.sh
+```
 
-- Install the `pm` command from a checkout:
+The script builds and installs `pm` and `pm-agent` under `~/.local`, adds the
+desktop entry, the **Keyhole Vault** icon, the `pm(1)` man page, completions,
+the socket-activated agent, and the Quickshell bar widget, and adds a
+`Passwords` entry to the Omarchy menu. It does not replace your existing
+`shell.json` or `omarchy-menu.jsonc`: the bar is changed with `omarchy bar put`
+and the menu entry is merged after a timestamped backup.
 
-  ```sh
-  ./scripts/install.sh
-  pm init
-  ```
+## What is installed
 
-  The script installs to `~/.local/bin` by default. Omarchy keeps that directory on `PATH`. For a different location use `./scripts/install.sh --prefix DIR`; `--system` installs to `/usr/local/bin`. Add `--cli-only` to skip the GUI and its windowing/graphics dependencies.
+| Piece | Location | Purpose |
+| --- | --- | --- |
+| `pm`, `pm-agent` | `~/.local/bin` | CLI, GUI, and local agent |
+| `pm.desktop`, `pm.svg` | `~/.local/share/applications`, `~/.local/share/icons/hicolor` | Launcher and dock entry |
+| `pm.1`, completions | `~/.local/share/man`, `~/.local/share/{bash-completion,zsh,fish}` | Manual and shell completion |
+| `sdm.pm` plugin | `~/.config/omarchy/plugins/sdm.pm` | Bar state and session-lock hook |
+| `pm-agent.socket`, `pm-agent.service` | `~/.config/systemd/user` | Start the agent on first use |
+| `personal.passwords` | `~/.config/omarchy/extensions/omarchy-menu.jsonc` | Omarchy menu entry |
 
-- `pm` uses Argon2id + XChaCha20-Poly1305 and a local vault file. The default Linux vault is under `~/.local/share/pm/`. Set `PM_VAULT` once instead of repeating `--vault`:
+Use `--no-service`, `--no-bar`, `--no-menu`, `--no-completions`, or `--prefix
+DIR` to leave a piece out. `--bind` adds `SUPER + ALT + P` to `pm pick`.
 
-  ```sh
-  export PM_VAULT="${XDG_DATA_HOME:-$HOME/.local/share}/pm/vault.pm"
-  pm init
-  pm list
-  ```
+## Vault location
 
-- The GUI works under Wayland or X11 through `eframe`. On Omarchy 4, Hyprland rules are Lua. Add this to `~/.config/hypr/windows.lua` and make sure `hyprland.lua` loads it with `require("hypr.windows")`:
+The default Linux vault is under `~/.local/share/pm/`. Set `PM_VAULT` once
+instead of repeating `--vault`:
 
-  ```lua
-  -- ~/.config/hypr/windows.lua
-  o.window({ class = "^pm$" }, {
-    float = true,
-    center = true,
-    size = { 1040, 720 },
-  })
-  ```
+```sh
+export PM_VAULT="${XDG_DATA_HOME:-$HOME/.local/share}/pm/vault.pm"
+pm init
+pm list
+```
 
-  Run `hyprctl clients` while `pm` is open if the class differs on your build. Older Hyprland/Omarchy releases use the earlier `windowrulev2` or `windowrule` syntax instead of `o.window`.
+The systemd user service runs with the default path and does not inherit shell
+exports. If you use a custom `PM_VAULT`, add it to
+`~/.config/systemd/user/pm-agent.service`:
 
-- Bind the GUI and a clipboard action in `~/.config/hypr/bindings.lua`:
+```ini
+[Service]
+Environment=PM_VAULT=%h/personal/vault.pm
+```
 
-  ```lua
-  o.bind("SUPER + P", "pm", "pm")
-  o.bind("SUPER + SHIFT + P", "pm: copy password", "pm copy ENTRY_ID --field password")
-  ```
+## GUI window rule
 
-  Replace `ENTRY_ID` with the ID printed by `pm list`. Passing IDs by hand is awkward; the picker below is the planned replacement.
+The GUI works under Wayland or X11 through `eframe`. On Omarchy 4, Hyprland
+rules are Lua. Add this to `~/.config/hypr/windows.lua` and make sure
+`hyprland.lua` loads it with `require("hypr.windows")`:
 
-- Install `wl-clipboard` for Wayland-native clipboard tooling and other scripts:
+```lua
+-- ~/.config/hypr/windows.lua
+o.window({ class = "^pm$" }, {
+  float = true,
+  center = true,
+  size = { 1060, 740 },
+})
+```
 
-  ```sh
-  sudo pacman -S wl-clipboard
-  ```
+Run `hyprctl clients` while `pm` is open if the class differs on your build.
+Older Hyprland/Omarchy releases use the earlier `windowrulev2` or `windowrule`
+syntax instead of `o.window`.
 
-  `pm` itself uses `arboard`, which needs a working Wayland or X11 clipboard owner. Its 30-second auto-clear only clears the value if the clipboard still contains the copied secret. Clipboard-history managers may retain a copy regardless; do not rely on auto-clear as a security boundary.
+The desktop window follows the active Omarchy theme. It reads
+`~/.local/state/omarchy/current/theme/colors.toml` and uses the theme's
+background, accent, text, and semantic colors. Set `PM_THEME=builtin` to keep
+the charcoal-and-amber palette, or point `PM_THEME` at another Omarchy-style
+`colors.toml`. Restart `pm` after changing themes.
 
-## Today: `pm status` in the Quickshell bar
+## `pm status` and the Quickshell bar
 
-`pm status` reads only public vault metadata and never asks for the master password. It prints one compact line by default:
+`pm status` reads only public vault metadata and never asks for the master
+password. It prints one compact line by default:
 
 ```text
 pm  locked · v2 · mode 0600 · /home/me/.local/share/pm/vault.pm
@@ -77,132 +103,164 @@ pm  locked · v2 · mode 0600 · /home/me/.local/share/pm/vault.pm
 }
 ```
 
-Quickshell's bar accepts inline command modules. Add one to the `bar.layout` section of `~/.config/omarchy/shell.json`:
+The classes are `locked`, `legacy` (the next save upgrades the vault),
+`insecure` (group/other permissions are present), `missing`, and `error`.
+Because the CLI cannot know whether the GUI currently has the vault open,
+`locked` means "encrypted at rest", not "no process has unlocked it". Use
+`pm-agent status` for the agent's state.
+
+The installed `sdm.pm` widget is the native Omarchy form of this module. It
+runs `pm status --format json` every 30 seconds, shows the key glyph, lights in
+the urgent color for `legacy` or `insecure`, and opens the GUI on left click.
+Middle click runs `pm pick`; right click runs `pm lock`. The QML is at
+`integrations/omarchy/plugin/sdm.pm/`.
+
+If you prefer an inline command module in `~/.config/omarchy/shell.json`, an
+Omarchy 4 bar entry may also be written as:
 
 ```json
 {
-  "version": 1,
-  "bar": {
-    "layout": {
-      "right": [
-        {
-          "id": "pm",
-          "type": "command",
-          "exec": "pm status --format json",
-          "interval": 30,
-          "tooltip": "pm",
-          "onClick": "pm"
-        }
-      ]
-    }
-  }
+  "id": "pm",
+  "type": "command",
+  "exec": "pm status --format json",
+  "interval": 30,
+  "tooltip": "pm",
+  "onClick": "pm"
 }
 ```
 
-`onClick` opens the GUI. Use `omarchy bar move pm --section right --index 0` if you prefer to place it with the bar commands. Merge the `pm` entry into your existing `bar.layout`; do not replace a customized `shell.json`. Omarchy owns the layout once you customize it, so keep a copy of the file and use `omarchy bar defaults` to reset.
+Merge it into the existing `bar.layout`; do not replace a customized
+`shell.json`. The plugin is preferable because it also handles the session-lock
+hook and does not put a command string in the bar config.
 
-The classes are `locked`, `legacy` (the next save upgrades the vault), `insecure` (group/other permissions are present), `missing`, and `error`. Because the CLI cannot know whether the GUI currently has the vault open, `locked` means "encrypted at rest", not "no process has unlocked it".
+## `pm pick` and the Omarchy launcher
 
-The command must only report public metadata (`inspect` already proves this is possible). It must never imply the vault is unlocked when it is not.
-
-## Planned: `pm pick` and the Omarchy launcher
-
-Typing entry IDs is not a good system-wide experience. A `pm pick` command should:
-
-1. Unlock the vault (or ask a running `pm-agent`).
-2. Emit `name<TAB>username<TAB>id` lines for the Omarchy launcher or a fallback such as `fuzzel`/`wofi`/`rofi`.
-3. Copy the selected password or username.
-
-Sketch for a launcher script (future):
+Typing entry IDs is a poor system-wide experience. `pm pick` unlocks once,
+shows the entries in a menu, and copies the chosen field:
 
 ```sh
-#!/bin/sh
-set -eu
-vault=${PM_VAULT:-${XDG_DATA_HOME:-$HOME/.local/share}/pm/vault.pm}
-id=$(pm --vault "$vault" pick-list | fuzzel --dmenu --prompt 'pm > ' | cut -f3)
-[ -n "${id:-}" ] || exit 0
-pm --vault "$vault" copy "$id" --field password
+pm pick
+pm pick --field username
+pm pick --launcher fzf
 ```
 
-On Omarchy 4 the launcher is part of the Quickshell shell; the long-term version should be a Quickshell menu/panel rather than a separate floating app. This should use one unlock prompt per invocation, or a short-lived agent session, not one password prompt per keystroke.
+It prefers `omarchy-menu-select`, then fuzzel, wofi, rofi, and fzf. Only
+metadata is sent to the picker:
 
-## Planned: `pm-agent` for system-wide use
-
-A long-running user agent is the clean way to support global hotkeys, launchers, the Quickshell bar, and autotype without repeatedly prompting for the master password.
-
-Proposed design:
-
-- **Transport:** Unix domain socket under `$XDG_RUNTIME_DIR/pm/agent.sock`, mode `0600`, directory mode `0700`. No TCP, no HTTP, no network.
-- **Peer checks:** verify `SO_PEERCRED`/`getpeereid` where available and reject different users.
-- **Protocol:** small length-prefixed JSON requests: `status`, `unlock`, `lock`, `list`, `copy`, `generate`. Never return the full vault in one response.
-- **Lock policy:** clear the key on idle timeout, Omarchy/Quickshell lock or suspend events, `pm-agent lock`, and when the last client disconnects (configurable).
-- **Clipboard:** clear only values the agent placed, after a configurable timeout. Integrate with `wl-copy --clear` if needed.
-- **Rate limiting:** exponential backoff after failed unlock attempts; never log master passwords or entry secrets.
-- **Startup:** systemd user unit with socket activation; no root privileges.
-- **Failure mode:** if the agent is absent, `pm` falls back to the current per-command password prompt.
-
-Example systemd unit (future):
-
-```ini
-# ~/.config/systemd/user/pm-agent.service
-[Unit]
-Description=pm local vault agent
-PartOf=graphical-session.target
-After=graphical-session.target
-
-[Service]
-ExecStart=%h/.local/bin/pm-agent --vault %h/.local/share/pm/vault.pm
-Restart=on-failure
-NoNewPrivileges=yes
-PrivateTmp=yes
-ProtectSystem=strict
-ProtectHome=read-only
-ReadWritePaths=%h/.local/share/pm
-RestrictAddressFamilies=AF_UNIX
-MemoryDenyWriteExecute=yes
-
-[Install]
-WantedBy=graphical-session.target
+```sh
+pm pick-list        # name TAB username TAB id
+pm pick-list --format json
 ```
 
-The `ProtectHome=read-only` + `ReadWritePaths` combination is illustrative; adjust it to the real vault path and desktop integration before relying on it.
+Passwords are never command-line arguments. With the agent running, `pm pick`
+does not prompt for the master password at all. Without it, the caller needs a
+terminal for the first unlock, which is why the menu entry opens a floating
+terminal:
 
-## Planned: idle, lock-screen, and suspend hooks
+```sh
+omarchy-launch-floating-terminal-with-presentation pm pick
+```
 
-Auto-clear and auto-lock should follow the session, not just an in-app timer:
+The menu extension is added by the installer as `personal.passwords`. The
+snippet alone is in
+[`integrations/omarchy/menu/omarchy-menu.jsonc.snippet`](../integrations/omarchy/menu/omarchy-menu.jsonc.snippet).
 
-- Listen for Omarchy/Quickshell lock and suspend events, and call `pm-agent lock`. Use the IPC surface exposed by the Omarchy version you run rather than hard-coding `hyprlock`, which Omarchy 4 no longer uses.
-- On lock, clear the clipboard if it still contains a pm-managed value.
-- On resume, require the master password again.
-- Keep the five-minute GUI inactivity lock as a last line of defense.
+For a direct hotkey, run the installer with `--bind` or add:
 
-## Planned: package and desktop integration
+```lua
+-- ~/.config/hypr/bindings.lua
+o.bind("SUPER + ALT + P", "pm: copy password", "pm pick")
+```
 
-- `PKGBUILD` for Arch/Omarchy with `--locked` Cargo builds.
-- Install `pm.desktop`, the shell-and-key icon in the hicolor theme, and a `pm.1` man page.
-- Ship completion files for bash, zsh, and fish.
-- Optional `omarchy-pkg-install`-friendly package and a Quickshell bar/launcher preset.
-- Signed release artifacts would still be required for distribution outside the local machine.
+`SUPER + SHIFT + P` is already Google Photos on a stock Omarchy install, and
+`SUPER + SHIFT + SLASH` is the stock 1Password binding.
+
+## `pm-agent`
+
+`pm-agent` is the long-running local vault agent behind launchers, the bar, and
+global hotkeys. It is a Unix-socket service, not a network service.
+
+- **Transport:** `$XDG_RUNTIME_DIR/pm/agent.sock`, mode `0600`, parent
+  directory mode `0700`. `PM_AGENT_SOCKET` overrides the path. No TCP, no HTTP.
+- **Peer checks:** `SO_PEERCRED` on Linux and `getpeereid` on macOS/BSD;
+  requests from another user are refused even if socket permissions are lost.
+- **Protocol:** a 4-byte big-endian length followed by JSON. Requests are
+  `status`, `unlock`, `lock`, `list`, `copy`, and `generate`. The full vault is
+  never returned in one response.
+- **Lock policy:** the key is cleared on `pm lock`, on the idle timeout
+  (default 300 seconds), and on process exit. `pm-agent lock` and the bar
+  widget's session-lock hook both call it.
+- **Rate limiting:** failed unlocks back off exponentially, up to 16 seconds
+  between attempts.
+- **Clipboard:** only values the agent placed are cleared, and only if the
+  clipboard still contains that value, after a configurable timeout. On
+  Wayland, `arboard` uses the data-control protocol, so native apps and
+  `wl-clipboard` see the same selection instead of a separate XWayland one.
+- **Startup:** systemd user socket activation. No root privileges.
+- **Failure mode:** if the agent is absent, `pm` falls back to a per-command
+  password prompt.
+
+```sh
+pm-agent status
+pm-agent lock
+systemctl --user status pm-agent.socket
+journalctl --user -u pm-agent.service
+```
+
+The units are in `integrations/omarchy/systemd/`. The service runs with
+`ProtectHome=read-only`, `ProtectSystem=strict`, `NoNewPrivileges=yes`,
+`RestrictAddressFamilies=AF_UNIX`, and `MemoryDenyWriteExecute=yes`.
+
+## Idle, lock screen, and suspend
+
+Auto-clear and auto-lock follow the session, not only an in-app timer:
+
+- The bar widget watches `bar.sessionLocked` and runs `pm lock`. This is the
+  Quickshell surface Omarchy 4 exposes; it does not hard-code `hyprlock`.
+- Omarchy's `omarchy-system-sleep-lock` locks the session before suspend, so
+  the same hook clears the agent before the machine sleeps.
+- On resume the agent is locked and the next `pm pick` asks for the master
+  password again.
+- The GUI keeps its five-minute inactivity lock as a last line of defense.
+
+If you do not run the bar widget, call `pm lock` from whatever lock/suspend
+hook your session uses. The command is harmless when no agent is running.
+
+## Package and desktop integration
+
+`packaging/PKGBUILD` builds both binaries with `--locked` Cargo and installs the
+desktop file, the Keyhole Vault icon, `pm(1)`, bash/zsh/fish completions, and
+the systemd user units. The bar plugin and menu entry stay user-owned under
+`~/.config`; the installer or the commands above add them.
+
+Signed release artifacts are still required for distribution outside the local
+machine.
 
 ## Security checklist for system-wide work
 
 - Keep the vault local; do not add a network listener.
 - Use Unix sockets with `0600`/`0700` permissions and peer credential checks.
-- Never pass master passwords or entry passwords as command-line arguments (they appear in process listings and shell history).
+- Never pass master passwords or entry passwords as command-line arguments
+  (they appear in process listings and shell history).
 - Do not log secrets, decrypted payloads, or clipboard contents.
-- Clear the clipboard only when the copied value is unchanged; never overwrite an unrelated clipboard value.
+- Clear the clipboard only when the copied value is unchanged; never overwrite
+  an unrelated clipboard value.
 - Clear the in-memory key on lock, idle, suspend, and agent shutdown.
 - Treat clipboard managers and screen-sharing tools as able to retain secrets.
 - Bound request sizes and entry counts in the agent protocol.
 - Test the fallback path when the agent is not running.
+- Treat the agent as a same-user convenience, not a boundary against other
+  processes running as that user.
 
 ## Roadmap
 
 - [x] Add `pm status` and `pm status --format json` (metadata-only).
-- [ ] Add a Quickshell bar preset using the `pm status` command module.
-- [ ] Add `pm pick`/`pick-list` for the Omarchy launcher, Fuzzel, Wofi, and Rofi.
-- [ ] Implement `pm-agent` with Unix-socket peer checks, idle lock, and clipboard clearing.
-- [ ] Add Omarchy/Quickshell lock and suspend hooks.
-- [ ] Add a Quickshell launcher/menu preset.
-- [ ] Add Arch/Omarchy packaging, desktop file, icon install, and completions.
-- [ ] Document the threat model and test the agent on Wayland and X11.
+- [x] Add a Quickshell bar preset using the `pm status` command module.
+- [x] Add `pm pick`/`pick-list` for the Omarchy launcher, Fuzzel, Wofi, and Rofi.
+- [x] Implement `pm-agent` with Unix-socket peer checks, idle lock, and clipboard clearing.
+- [x] Add Omarchy/Quickshell lock and suspend hooks.
+- [x] Add a Quickshell launcher/menu preset.
+- [x] Add Arch/Omarchy packaging, desktop file, icon install, and completions.
+- [x] Document the threat model; the agent test suite covers the socket path.
+- [ ] Verify the full desktop flow on a second Wayland and an X11 session before
+  calling the integration release-ready.

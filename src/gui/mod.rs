@@ -3,6 +3,7 @@
 mod actions;
 mod dialogs;
 mod form;
+mod icon;
 mod theme;
 mod views;
 mod widgets;
@@ -22,13 +23,19 @@ use theme::apply_theme;
 
 const CLIPBOARD_SECONDS: u64 = 30;
 const AUTOLOCK_SECONDS: u64 = 300;
+const REVEAL_SECONDS: u64 = 20;
+
+fn app_icon() -> egui::IconData {
+    crate::gui::icon::app_icon()
+}
 
 pub fn run(path: PathBuf) -> anyhow::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("pm — local vault")
-            .with_inner_size([1040.0, 720.0])
-            .with_min_inner_size([780.0, 540.0]),
+            .with_inner_size([1060.0, 740.0])
+            .with_min_inner_size([800.0, 560.0])
+            .with_icon(app_icon()),
         ..Default::default()
     };
     eframe::run_native(
@@ -52,9 +59,12 @@ struct PasswordManagerApp {
     unlock_path: String,
     status: String,
     search: String,
+    search_focus: bool,
     selected_id: Option<String>,
+    composing: bool,
     editing: bool,
     revealed: bool,
+    reveal_until: Option<Instant>,
     form: EntryForm,
     show_form_password: bool,
     import_open: bool,
@@ -86,9 +96,12 @@ impl PasswordManagerApp {
             creating_new: false,
             status: String::new(),
             search: String::new(),
+            search_focus: false,
             selected_id: None,
+            composing: false,
             editing: false,
             revealed: false,
+            reveal_until: None,
             form: EntryForm::default(),
             show_form_password: false,
             import_open: false,
@@ -118,9 +131,13 @@ impl PasswordManagerApp {
         self.import_password.zeroize();
         self.generated.zeroize();
         self.revealed = false;
+        self.reveal_until = None;
         self.show_form_password = false;
         self.selected_id = None;
+        self.composing = false;
         self.editing = false;
+        self.search.clear();
+        self.search_focus = false;
         self.import_open = false;
         self.import_warnings.clear();
         self.generator_open = false;
@@ -171,15 +188,19 @@ impl PasswordManagerApp {
 
     fn select_entry(&mut self, id: String) {
         self.selected_id = Some(id);
+        self.composing = false;
         self.editing = false;
         self.revealed = false;
+        self.reveal_until = None;
         self.show_form_password = false;
     }
 
     fn start_new_entry(&mut self) {
         self.selected_id = None;
+        self.composing = true;
         self.editing = false;
         self.revealed = false;
+        self.reveal_until = None;
         self.show_form_password = false;
         self.form.clear();
     }
@@ -209,6 +230,7 @@ impl PasswordManagerApp {
         }
         self.form.clear();
         self.selected_id = Some(id);
+        self.composing = false;
         self.editing = false;
         self.status = "Entry added".to_owned();
         self.save();
@@ -250,6 +272,7 @@ impl PasswordManagerApp {
             data.remove(&id);
         }
         self.selected_id = None;
+        self.composing = false;
         self.editing = false;
         self.form.clear();
         self.status = "Entry deleted".to_owned();
@@ -274,24 +297,37 @@ impl eframe::App for PasswordManagerApp {
         }) {
             self.last_input_activity = Instant::now();
         }
+        self.handle_shortcuts(ctx);
+        if self.revealed
+            && self
+                .reveal_until
+                .is_some_and(|deadline| Instant::now() >= deadline)
+        {
+            self.revealed = false;
+            self.reveal_until = None;
+            self.status = "Password hidden again".to_owned();
+        }
+        if let Some(deadline) = self.reveal_until {
+            ctx.request_repaint_after(deadline.saturating_duration_since(Instant::now()));
+        }
         self.tick_clipboard(ctx);
 
         egui::TopBottomPanel::top("header")
             .frame(
                 egui::Frame::new()
-                    .fill(theme::BG)
-                    .inner_margin(egui::Margin::symmetric(18, 12)),
+                    .fill(theme::bg())
+                    .inner_margin(egui::Margin::symmetric(18, 11)),
             )
             .show(ctx, |ui| self.header(ui));
 
         if self.vault.is_some() {
             egui::SidePanel::left("entries")
                 .resizable(true)
-                .default_width(330.0)
-                .width_range(260.0..=470.0)
+                .default_width(340.0)
+                .width_range(270.0..=480.0)
                 .frame(
                     egui::Frame::new()
-                        .fill(theme::PANEL)
+                        .fill(theme::panel())
                         .inner_margin(egui::Margin::symmetric(14, 14)),
                 )
                 .show(ctx, |ui| self.sidebar(ui));
@@ -299,7 +335,7 @@ impl eframe::App for PasswordManagerApp {
             egui::TopBottomPanel::bottom("status")
                 .frame(
                     egui::Frame::new()
-                        .fill(theme::BG)
+                        .fill(theme::bg())
                         .inner_margin(egui::Margin::symmetric(18, 8)),
                 )
                 .show(ctx, |ui| self.status_bar(ui));
@@ -307,13 +343,13 @@ impl eframe::App for PasswordManagerApp {
             egui::CentralPanel::default()
                 .frame(
                     egui::Frame::new()
-                        .fill(theme::BG)
-                        .inner_margin(egui::Margin::symmetric(24, 18)),
+                        .fill(theme::bg())
+                        .inner_margin(egui::Margin::symmetric(26, 20)),
                 )
                 .show(ctx, |ui| self.detail_panel(ui));
         } else {
             egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(theme::BG))
+                .frame(egui::Frame::new().fill(theme::bg()))
                 .show(ctx, |ui| self.locked_view(ui));
         }
 
@@ -328,6 +364,44 @@ impl eframe::App for PasswordManagerApp {
         }
         if self.confirm_delete.is_some() {
             self.delete_dialog(ctx);
+        }
+    }
+}
+
+impl PasswordManagerApp {
+    fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        use egui::{Key, KeyboardShortcut, Modifiers};
+        let shortcut = |key| KeyboardShortcut::new(Modifiers::COMMAND, key);
+        if self.vault.is_some() {
+            if ctx.input_mut(|input| input.consume_shortcut(&shortcut(Key::F))) {
+                self.search_focus = true;
+            }
+            if ctx.input_mut(|input| input.consume_shortcut(&shortcut(Key::N))) {
+                self.start_new_entry();
+            }
+            if ctx.input_mut(|input| input.consume_shortcut(&shortcut(Key::S))) {
+                self.save();
+            }
+            if ctx.input_mut(|input| input.consume_shortcut(&shortcut(Key::L))) {
+                self.lock();
+                self.status = "Vault locked".to_owned();
+            }
+        }
+        if ctx.input(|input| input.key_pressed(Key::Escape)) {
+            if self.confirm_delete.is_some() {
+                self.confirm_delete = None;
+            } else if self.import_open {
+                self.import_open = false;
+            } else if self.generator_open {
+                self.generator_open = false;
+            } else if self.editing {
+                self.editing = false;
+            } else if self.composing {
+                self.composing = false;
+            } else if self.revealed {
+                self.revealed = false;
+                self.reveal_until = None;
+            }
         }
     }
 }

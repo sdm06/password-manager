@@ -1,19 +1,37 @@
+#[cfg(unix)]
+mod pick;
 mod prompt;
 mod report;
 
+#[cfg(unix)]
+use crate::agent;
 use crate::{
-    clipboard, generator,
+    clipboard,
+    field::CopyField,
+    generator,
     importers::{self, proton_csv, ImportFormat, ImportRequest},
     paths,
     vault::{self, Entry},
 };
 use anyhow::{bail, Context, Result};
-use clap::{Subcommand, ValueEnum};
+use clap::{Parser, Subcommand, ValueEnum};
 use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
 use zeroize::Zeroizing;
+
+/// Command-line arguments for `pm`.
+#[derive(Debug, Parser)]
+#[command(name = "pm", version, about = "A local-first password manager")]
+pub struct Args {
+    /// Path to the encrypted vault (defaults to PM_VAULT, then the platform data directory)
+    #[arg(long, global = true, env = "PM_VAULT", hide_env_values = true)]
+    pub vault: Option<PathBuf>,
+
+    #[command(subcommand)]
+    pub command: Option<Command>,
+}
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
@@ -91,6 +109,32 @@ pub enum Command {
         #[arg(long, value_enum, default_value_t = StatusFormat::Text)]
         format: StatusFormat,
     },
+    /// Ask a running pm-agent to forget the master key immediately.
+    #[cfg(unix)]
+    Lock,
+    /// Copy a field from an entry chosen in a launcher menu.
+    #[cfg(unix)]
+    Pick {
+        #[arg(long, value_enum, default_value_t = CopyField::Password)]
+        field: CopyField,
+        /// Menu program; auto prefers the Omarchy menu, then fuzzel, wofi, rofi, and fzf.
+        #[arg(long, value_enum, default_value_t = pick::Launcher::Auto)]
+        launcher: pick::Launcher,
+        /// Seconds before clearing the clipboard; 0 disables auto-clear.
+        #[arg(long, default_value_t = 30)]
+        clear_after: u64,
+    },
+    /// Print launcher-ready entry metadata as name, username, and id.
+    #[cfg(unix)]
+    PickList {
+        #[arg(long, value_enum, default_value_t = PickListFormat::Text)]
+        format: PickListFormat,
+    },
+    /// Print a shell completion script to stdout.
+    Completions {
+        #[arg(value_enum)]
+        shell: clap_complete::Shell,
+    },
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -100,26 +144,9 @@ pub enum StatusFormat {
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
-pub enum CopyField {
-    Password,
-    Username,
-    Email,
-    Url,
-    Totp,
-    Note,
-}
-
-impl CopyField {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Password => "password",
-            Self::Username => "username",
-            Self::Email => "email",
-            Self::Url => "URL",
-            Self::Totp => "TOTP",
-            Self::Note => "note",
-        }
-    }
+pub enum PickListFormat {
+    Text,
+    Json,
 }
 
 pub fn run(command: Command, path: &Path) -> Result<()> {
@@ -255,14 +282,7 @@ pub fn run(command: Command, path: &Path) -> Result<()> {
             let password = prompt::master_password()?;
             let data = vault::load(path, password.as_str())?;
             let entry = find_entry(&data, &id)?;
-            let value = match field {
-                CopyField::Password => &entry.password,
-                CopyField::Username => &entry.username,
-                CopyField::Email => &entry.email,
-                CopyField::Url => &entry.url,
-                CopyField::Totp => &entry.totp,
-                CopyField::Note => &entry.note,
-            };
+            let value = field.value(entry);
             if value.is_empty() {
                 bail!("entry has no {}", field.label());
             }
@@ -341,8 +361,32 @@ pub fn run(command: Command, path: &Path) -> Result<()> {
         }
         Command::Status { format } => report::print_status(path, format)?,
         Command::Inspect => report::print_inspect(path)?,
+        #[cfg(unix)]
+        Command::Lock => {
+            if !agent::lock_agent()? {
+                println!("pm-agent is not running; no in-memory key to clear.");
+            } else {
+                println!("pm-agent locked.");
+            }
+        }
+        #[cfg(unix)]
+        Command::Pick {
+            field,
+            launcher,
+            clear_after,
+        } => pick::pick(path, field, launcher, clear_after)?,
+        #[cfg(unix)]
+        Command::PickList { format } => pick::pick_list(path, format)?,
+        Command::Completions { shell } => print_completions(shell),
     }
     Ok(())
+}
+
+/// Print the shell completion script for `shell`.
+pub fn print_completions(shell: clap_complete::Shell) {
+    use clap::CommandFactory;
+    let mut command = Args::command();
+    clap_complete::generate(shell, &mut command, "pm", &mut std::io::stdout());
 }
 
 /// Import entries and append them to the vault, prompting for the master
@@ -371,7 +415,7 @@ fn find_entry<'a>(vault: &'a vault::Vault, id: &str) -> Result<&'a Entry> {
         .with_context(|| format!("no entry with ID {id}"))
 }
 
-fn copy_with_autoclear(value: &str, label: &str, clear_after: u64) -> Result<()> {
+pub(super) fn copy_with_autoclear(value: &str, label: &str, clear_after: u64) -> Result<()> {
     clipboard::copy_text(value)?;
     if clear_after == 0 {
         println!("Copied {label} to the clipboard (auto-clear disabled).");

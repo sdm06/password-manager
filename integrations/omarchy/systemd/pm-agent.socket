@@ -1,0 +1,12 @@
+[Unit]
+Description=pm local vault agent socket
+Documentation=man:pm(1)
+
+[Socket]
+ListenStream=%t/pm/agent.sock
+SocketMode=0600
+DirectoryMode=0700
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

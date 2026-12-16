@@ -1,5 +1,6 @@
 use anyhow::{bail, Result};
 use rand::{rngs::OsRng, seq::SliceRandom};
+use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 pub const MIN_LENGTH: usize = 8;
@@ -15,7 +16,8 @@ const UNAMBIGUOUS_UPPERCASE: &str = "ABCDEFGHJKLMNPQRSTUVWXYZ";
 const UNAMBIGUOUS_DIGITS: &str = "23456789";
 const UNAMBIGUOUS_SYMBOLS: &str = "!@#$%^&*()-_=+[]{};:,.?/";
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
 pub struct GeneratorOptions {
     pub length: usize,
     pub lowercase: bool,

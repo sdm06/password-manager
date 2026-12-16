@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=pm
+GenericName=Password Manager
+Comment=Local-first encrypted password vault
+Exec=pm
+TryExec=pm
+Icon=pm
+Terminal=false
+Categories=Utility;Security;System;
+Keywords=password;vault;secret;credential;
+StartupNotify=true
+StartupWMClass=pm

@@ -1,0 +1,133 @@
+.TH PM 1 "December 2026" "pm 0.1.0" "User Commands"
+.SH NAME
+pm \- local-first encrypted password vault
+.SH SYNOPSIS
+.B pm
+[\fB\-\-vault\fR \fIPATH\fR] [\fICOMMAND\fR]
+.br
+.B pm\-agent
+[\fB\-\-vault\fR \fIPATH\fR] [\fB\-\-idle\fR \fISECONDS\fR] [\fB\-\-socket\fR \fIPATH\fR]
+.br
+.B pm\-agent
+\fBstatus\fR | \fBlock\fR
+.SH DESCRIPTION
+.B pm
+stores an encrypted vault in one local file. Argon2id derives the key and
+XChaCha20-Poly1305 authenticates and encrypts the payload. There is no account,
+server, sync, telemetry, browser extension, or network access.
+.PP
+Run
+.B pm
+without a subcommand to open the desktop window. A CLI-only build prints help
+instead. The default vault is in the platform application-data directory; use
+\fB\-\-vault\fR or the \fBPM_VAULT\fR environment variable to choose another
+file.
+.SH COMMANDS
+.TP
+.B init
+Create a new vault after prompting for a master password.
+.TP
+.B add \-\-title \fITITLE\fR [\-\-url \fIURL\fR]
+Prompt for a username, password, and note, then append the entry.
+.TP
+.B list
+Print \fIid\fR, type, title, and username for every entry.
+.TP
+.B show \fIID\fR [\-\-reveal]
+Show one entry. Secrets stay hidden unless \fB\-\-reveal\fR is given.
+.TP
+.B edit \fIID\fR
+Prompt for replacement fields; a blank secret keeps the current value.
+.TP
+.B remove \fIID\fR [\-\-yes]
+Delete an entry after confirmation.
+.TP
+.B generate [\-\-length \fIN\fR] [\-\-copy]
+Generate a password. \fB\-\-copy\fR places it on the clipboard and clears it
+after 30 seconds.
+.TP
+.B copy \fIID\fR [\-\-field password|username|email|url|totp|note]
+Copy one field. The clipboard is cleared after 30 seconds unless
+\fB\-\-clear-after 0\fR is used.
+.TP
+.B import \fIFILE\fR [\-\-format \fIFORMAT\fR] [\-\-keyfile \fIFILE\fR]
+Import a Proton Pass CSV, Bitwarden/LastPass/Chrome/KeePass/1Password CSV,
+KeePass KDBX or XML, 1Password 1PUX, or a \fBpass\fR store.
+.TP
+.B import\-proton \fIFILE\fR
+Import a Proton Pass CSV export.
+.TP
+.B export\-proton \fIFILE\fR [\-\-yes]
+Write a plaintext Proton Pass-compatible CSV after a warning.
+.TP
+.B inspect
+Print non-secret format, KDF, and permission metadata without unlocking.
+.TP
+.B status [\-\-format text|json]
+Print metadata-only vault state for bars, prompts, and scripts. The JSON form
+mirrors the small module object used by Waybar and Quickshell command modules.
+.TP
+.B lock
+Ask a running \fBpm\-agent\fR to forget its in-memory key.
+.TP
+.B pick [\-\-field \fIFIELD\fR] [\-\-launcher \fILAUNCHER\fR] [\-\-clear-after \fISECONDS\fR]
+Unlock once, choose an entry in a launcher menu, and copy one field. The
+launcher may be \fBauto\fR, \fBomarchy\fR, \fBfuzzel\fR, \fBwofi\fR, \fBrofi\fR,
+or \fBfzf\fR. Passwords are never passed as command-line arguments.
+.TP
+.B pick\-list [\-\-format text|json]
+Print \fIname\fR, TAB, \fIusername\fR, TAB, \fIid\fR for building a custom
+launcher. No secrets are printed.
+.TP
+.B completions \fISHELL\fR
+Print a completion script for bash, zsh, fish, elvish, or powershell.
+.SH AGENT
+\fBpm\-agent\fR is a Unix-socket service for launchers, bar widgets, and global
+hotkeys. It keeps the decrypted vault in memory until it is locked, the idle
+timeout expires, or the process exits. The socket is
+\fB$XDG_RUNTIME_DIR/pm/agent.sock\fR with mode 0600 and a 0700 parent directory.
+Peer credentials are checked, failed unlocks back off exponentially, and the
+full vault is never returned in one response. \fBPM_AGENT_SOCKET\fR overrides
+the socket path.
+.PP
+\fBpm\-agent status\fR prints the running agent's state. \fBpm\-agent lock\fR
+asks it to lock. Without a subcommand the process serves requests and supports
+systemd socket activation.
+.SH ENVIRONMENT
+.TP
+.B PM_VAULT
+Default vault path.
+.TP
+.B PM_AGENT_SOCKET
+Override the agent socket path.
+.TP
+.B PM_THEME
+\fBbuiltin\fR keeps the project palette; a path reads another Omarchy-style
+\fBcolors.toml\fR. Unset, the GUI follows the current Omarchy theme.
+.TP
+.B XDG_RUNTIME_DIR
+Parent of the agent socket.
+.SH FILES
+.TP
+.I ~/.local/share/pm/vault.pm
+Default Linux vault.
+.TP
+.I ~/.local/state/omarchy/current/theme/colors.toml
+Omarchy palette read by the desktop window when present.
+.TP
+.I ~/.config/systemd/user/pm-agent.socket
+Socket-activated agent unit installed by \fBscripts/install\-omarchy.sh\fR.
+.SH SECURITY
+The master password cannot be recovered. Keep an encrypted backup. Vault files
+are written atomically with mode 0600 on Unix. Clipboard auto-clear is
+best-effort and does not defeat a clipboard manager. Exported CSV files are
+plaintext. This is an early prototype with an internal security review, not an
+independent audit.
+.SH SEE ALSO
+.BR fzf (1),
+.BR fuzzel (1),
+.BR rofi (1),
+.BR wofi (1),
+.BR systemd (1)
+.PP
+\fISECURITY_AUDIT.md\fR and \fIdocs/omarchy.md\fR in the source tree.

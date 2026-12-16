@@ -1,32 +1,44 @@
 //! Entry list, detail view, and create/edit forms.
 
 use super::super::{
-    theme::{AMBER, BLUE, FAINT, RED, TEXT},
+    theme,
     widgets::{
-        accent_button, detail_field, entry_card, field_label, short_id, short_value, strength_meter,
+        accent_button, detail_field, entry_card, field_label, hint, quiet_button, section_label,
+        short_id, short_value, status_pill, strength_meter,
     },
-    PasswordManagerApp,
+    PasswordManagerApp, REVEAL_SECONDS,
 };
 use eframe::egui::{self, RichText};
+use std::time::{Duration, Instant};
 
 impl PasswordManagerApp {
     pub(crate) fn sidebar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("ENTRIES").color(AMBER).monospace().size(11.0));
+            section_label(ui, "VAULT");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if accent_button(ui, "+ New") {
                     self.start_new_entry();
                 }
             });
         });
-        ui.add_space(10.0);
-        ui.add(
+        ui.add_space(6.0);
+        let search = ui.add(
             egui::TextEdit::singleline(&mut self.search)
+                .id_salt("vault-search")
                 .hint_text("filter title, username, URL")
                 .desired_width(f32::INFINITY),
         );
-        ui.add_space(10.0);
+        if self.search_focus {
+            search.request_focus();
+            self.search_focus = false;
+        }
+        ui.add_space(8.0);
 
+        let total = self
+            .vault
+            .as_ref()
+            .map(|data| data.entries.len())
+            .unwrap_or(0);
         let entries: Vec<(String, String, String, String)> = self
             .vault
             .as_ref()
@@ -52,10 +64,14 @@ impl PasswordManagerApp {
                 } else {
                     "No entries match this filter."
                 })
-                .color(FAINT)
+                .color(theme::faint())
                 .monospace()
                 .size(11.0),
             );
+        } else if !self.search.trim().is_empty() {
+            hint(ui, &format!("{} of {total} entries", entries.len()));
+        } else {
+            hint(ui, &format!("{total} entries"));
         }
 
         egui::ScrollArea::vertical()
@@ -65,69 +81,126 @@ impl PasswordManagerApp {
                 for (id, name, username, kind) in entries {
                     let selected = self.selected_id.as_deref() == Some(id.as_str());
                     let subtitle = if username.is_empty() {
-                        kind
+                        kind.clone()
                     } else {
                         format!("{username}  ·  {kind}")
                     };
-                    if entry_card(ui, selected, &name, &subtitle).clicked() {
+                    if entry_card(ui, selected, &name, &subtitle, &kind).clicked() {
                         self.select_entry(id);
                     }
                 }
             });
 
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-            let import_export = ui.add(egui::Button::new(
-                RichText::new("Import / Export").color(TEXT).size(12.0),
-            ));
-            if import_export.clicked() {
-                self.import_open = true;
-            }
+            ui.horizontal(|ui| {
+                if quiet_button(ui, "Import / Export") {
+                    self.import_open = true;
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    hint(ui, "Ctrl+F");
+                });
+            });
         });
     }
 
     pub(crate) fn detail_panel(&mut self, ui: &mut egui::Ui) {
-        if self.selected_id.is_none() {
+        if self.composing {
             self.new_entry_form(ui);
         } else if self.editing {
             self.edit_form(ui);
-        } else {
+        } else if self.selected_id.is_some() {
             self.entry_detail(ui);
+        } else {
+            self.welcome(ui);
         }
     }
 
+    fn welcome(&mut self, ui: &mut egui::Ui) {
+        let count = self
+            .vault
+            .as_ref()
+            .map(|data| data.entries.len())
+            .unwrap_or(0);
+        ui.add_space(44.0);
+        ui.vertical_centered(|ui| {
+            egui::Frame::new()
+                .fill(theme::surface())
+                .corner_radius(14)
+                .inner_margin(egui::Margin::symmetric(18, 10))
+                .show(ui, |ui| {
+                    ui.set_width(30.0);
+                    ui.label(
+                        RichText::new("pm")
+                            .color(theme::amber())
+                            .monospace()
+                            .size(24.0)
+                            .strong(),
+                    );
+                });
+            ui.add_space(14.0);
+            ui.label(
+                RichText::new("Your vault is unlocked")
+                    .color(theme::text())
+                    .size(24.0)
+                    .strong(),
+            );
+            ui.add_space(4.0);
+            hint(
+                ui,
+                if count == 0 {
+                    "Start with a new entry, or import an existing export."
+                } else {
+                    "Choose an entry on the left, or add a new one."
+                },
+            );
+            ui.add_space(24.0);
+            ui.horizontal(|ui| {
+                let width = ui.available_width();
+                ui.add_space((width * 0.5 - 190.0).max(0.0));
+                if accent_button(ui, "+ New entry") {
+                    self.start_new_entry();
+                }
+                if quiet_button(ui, "Open generator") {
+                    self.generator_open = true;
+                }
+                if quiet_button(ui, "Import / Export") {
+                    self.import_open = true;
+                }
+            });
+            ui.add_space(26.0);
+            status_pill(ui, &format!("{count} ENTRIES"), theme::blue());
+            ui.add_space(20.0);
+            hint(
+                ui,
+                "Ctrl+N new  ·  Ctrl+F search  ·  Ctrl+S save  ·  Ctrl+L lock",
+            );
+        });
+    }
+
     fn new_entry_form(&mut self, ui: &mut egui::Ui) {
-        ui.label(
-            RichText::new("NEW ENTRY")
-                .color(AMBER)
-                .monospace()
-                .size(12.0),
-        );
-        ui.label(
-            RichText::new("Stored encrypted in your local vault.")
-                .color(FAINT)
-                .monospace()
-                .size(10.0),
-        );
-        ui.add_space(16.0);
+        section_label(ui, "NEW ENTRY");
+        hint(ui, "Stored encrypted in your local vault.");
+        ui.add_space(14.0);
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 self.form_fields(ui, true);
                 ui.add_space(18.0);
-                if accent_button(ui, "Add to vault") {
-                    self.add_entry();
-                }
+                ui.horizontal(|ui| {
+                    if accent_button(ui, "Add to vault") {
+                        self.add_entry();
+                    }
+                    if ui.button("Cancel").clicked() {
+                        self.composing = false;
+                        self.form.clear();
+                    }
+                });
             });
     }
 
     fn edit_form(&mut self, ui: &mut egui::Ui) {
-        ui.label(
-            RichText::new("EDIT ENTRY")
-                .color(AMBER)
-                .monospace()
-                .size(12.0),
-        );
-        ui.add_space(14.0);
+        section_label(ui, "EDIT ENTRY");
+        ui.add_space(12.0);
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -141,7 +214,10 @@ impl PasswordManagerApp {
                         self.editing = false;
                         self.show_form_password = false;
                     }
-                    if ui.button(RichText::new("Delete").color(RED)).clicked() {
+                    if ui
+                        .button(RichText::new("Delete").color(theme::red()))
+                        .clicked()
+                    {
                         self.request_delete();
                     }
                 });
@@ -237,20 +313,33 @@ impl PasswordManagerApp {
 
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
-                ui.label(RichText::new(name).color(TEXT).size(26.0));
+                ui.label(
+                    RichText::new(if name.trim().is_empty() {
+                        "Untitled entry"
+                    } else {
+                        &name
+                    })
+                    .color(theme::text())
+                    .size(27.0)
+                    .strong(),
+                );
                 ui.label(
                     RichText::new(format!("{}  ·  {}  ·  {}", kind, vault_name, short_id(&id)))
-                        .color(FAINT)
+                        .color(theme::faint())
                         .monospace()
                         .size(10.0),
                 );
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                if accent_button(ui, "Copy password") {
+                    self.copy_value(&password, "password");
+                }
                 if ui.button("Edit").clicked() {
                     self.begin_edit();
                 }
                 if ui.button("Lock").clicked() {
                     self.lock();
+                    self.status = "Vault locked".to_owned();
                 }
             });
         });
@@ -265,67 +354,129 @@ impl PasswordManagerApp {
                 });
                 detail_field(ui, "EMAIL", &email, || self.copy_value(&email, "email"));
 
-                ui.add_space(14.0);
-                field_label(ui, "PASSWORD");
-                ui.horizontal(|ui| {
-                    if self.revealed {
-                        ui.label(RichText::new(&password).color(BLUE).monospace().size(15.0));
-                    } else {
-                        ui.label(
-                            RichText::new("••••••••••••••••••••")
-                                .color(BLUE)
-                                .monospace(),
-                        );
-                    }
-                    if ui
-                        .small_button(if self.revealed { "Hide" } else { "Reveal" })
-                        .clicked()
-                    {
-                        self.revealed = !self.revealed;
-                    }
-                    if ui.small_button("Copy").clicked() {
-                        self.copy_value(&password, "password");
-                    }
-                    strength_meter(ui, &password);
-                });
-
-                if !totp.is_empty() {
-                    ui.add_space(14.0);
-                    field_label(ui, "TOTP");
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(short_value(&totp)).color(TEXT).monospace());
-                        if ui.small_button("Copy").clicked() {
-                            self.copy_value(&totp, "TOTP");
+                ui.add_space(8.0);
+                egui::Frame::new()
+                    .fill(theme::surface())
+                    .corner_radius(9)
+                    .inner_margin(egui::Margin::symmetric(14, 11))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            field_label(ui, "PASSWORD");
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui.small_button("Copy").clicked() {
+                                        self.copy_value(&password, "password");
+                                    }
+                                    if ui
+                                        .small_button(if self.revealed { "Hide" } else { "Reveal" })
+                                        .clicked()
+                                    {
+                                        self.revealed = !self.revealed;
+                                        self.reveal_until = self.revealed.then(|| {
+                                            Instant::now() + Duration::from_secs(REVEAL_SECONDS)
+                                        });
+                                    }
+                                },
+                            );
+                        });
+                        if self.revealed {
+                            ui.label(
+                                RichText::new(if password.is_empty() {
+                                    "—"
+                                } else {
+                                    &password
+                                })
+                                .color(theme::blue())
+                                .monospace()
+                                .size(17.0),
+                            );
+                        } else {
+                            ui.label(
+                                RichText::new(if password.is_empty() {
+                                    "no password stored"
+                                } else {
+                                    "••••••••••••••••••••"
+                                })
+                                .color(theme::blue())
+                                .monospace()
+                                .size(if password.is_empty() { 11.0 } else { 15.0 }),
+                            );
+                        }
+                        if !password.is_empty() {
+                            strength_meter(ui, &password);
+                        }
+                        if self.revealed {
+                            hint(ui, &format!("hidden again after {REVEAL_SECONDS}s"));
                         }
                     });
+
+                if !totp.is_empty() {
+                    ui.add_space(8.0);
+                    egui::Frame::new()
+                        .fill(theme::surface())
+                        .corner_radius(9)
+                        .inner_margin(egui::Margin::symmetric(14, 11))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal(|ui| {
+                                field_label(ui, "TOTP");
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui.small_button("Copy").clicked() {
+                                            self.copy_value(&totp, "TOTP");
+                                        }
+                                    },
+                                );
+                            });
+                            ui.label(
+                                RichText::new(short_value(&totp))
+                                    .color(theme::text())
+                                    .monospace(),
+                            );
+                        });
                 }
 
                 if !note.is_empty() {
-                    ui.add_space(14.0);
-                    field_label(ui, "NOTE");
-                    ui.horizontal_top(|ui| {
-                        ui.label(RichText::new(&note).color(TEXT));
-                        if ui.small_button("Copy").clicked() {
-                            self.copy_value(&note, "note");
-                        }
-                    });
+                    ui.add_space(8.0);
+                    egui::Frame::new()
+                        .fill(theme::surface())
+                        .corner_radius(9)
+                        .inner_margin(egui::Margin::symmetric(14, 11))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal(|ui| {
+                                field_label(ui, "NOTE");
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui.small_button("Copy").clicked() {
+                                            self.copy_value(&note, "note");
+                                        }
+                                    },
+                                );
+                            });
+                            ui.label(RichText::new(&note).color(theme::text()));
+                        });
                 }
 
                 ui.add_space(22.0);
                 ui.separator();
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Delete entry").clicked() {
+                    if ui
+                        .add(egui::Button::new(
+                            RichText::new("Delete entry").color(theme::red()),
+                        ))
+                        .clicked()
+                    {
                         self.request_delete();
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if !modified.is_empty() {
-                            ui.label(
-                                RichText::new(format!("modified {modified}"))
-                                    .color(FAINT)
-                                    .monospace()
-                                    .size(10.0),
-                            );
+                            hint(ui, &format!("modified {modified}"));
                         }
                     });
                 });

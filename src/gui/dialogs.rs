@@ -1,7 +1,7 @@
 //! Modal dialogs for import/export, deletion, and password generation.
 
 use super::{
-    theme::{AMBER, BG, FAINT, MUTED, RED, TEXT},
+    theme,
     widgets::{accent_button, field_label, strength_meter},
     PasswordManagerApp,
 };
@@ -22,17 +22,18 @@ impl PasswordManagerApp {
             .show(ctx, |ui| {
                 ui.set_width(420.0);
                 ui.label(
-                    RichText::new("This CSV contains unencrypted passwords and notes.").color(RED),
+                    RichText::new("This CSV contains unencrypted passwords and notes.")
+                        .color(theme::red()),
                 );
                 ui.label(
                     RichText::new("Write it only to a trusted location and delete it afterward.")
-                        .color(MUTED),
+                        .color(theme::muted()),
                 );
                 ui.label(
                     RichText::new(
                         "Spreadsheet apps may execute cells beginning with =, +, -, or @.",
                     )
-                    .color(AMBER),
+                    .color(theme::amber()),
                 );
                 ui.add_space(12.0);
                 ui.add(
@@ -62,21 +63,25 @@ impl PasswordManagerApp {
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
             .show(ctx, |ui| {
                 ui.set_width(420.0);
-                ui.label(RichText::new(format!("Delete {name:?} permanently?")).color(TEXT));
+                ui.label(
+                    RichText::new(format!("Delete {name:?} permanently?")).color(theme::text()),
+                );
                 ui.label(
                     RichText::new(
                         "This removes the entry from the encrypted vault and cannot be undone.",
                     )
-                    .color(MUTED),
+                    .color(theme::muted()),
                 );
                 ui.add_space(14.0);
                 ui.horizontal(|ui| {
                     if ui
                         .add(
                             egui::Button::new(
-                                RichText::new("Delete permanently").color(BG).strong(),
+                                RichText::new("Delete permanently")
+                                    .color(theme::bg())
+                                    .strong(),
                             )
-                            .fill(RED),
+                            .fill(theme::red()),
                         )
                         .clicked()
                     {
@@ -121,7 +126,7 @@ impl PasswordManagerApp {
                 if detected != ImportFormat::Auto {
                     ui.label(
                         RichText::new(format!("detected: {}", detected.label()))
-                            .color(FAINT)
+                            .color(theme::faint())
                             .monospace()
                             .size(10.0),
                     );
@@ -144,7 +149,7 @@ impl PasswordManagerApp {
                 if !self.import_warnings.is_empty() {
                     ui.add_space(12.0);
                     for warning in &self.import_warnings {
-                        ui.label(RichText::new(format!("warning: {warning}")).color(AMBER));
+                        ui.label(RichText::new(format!("warning: {warning}")).color(theme::amber()));
                     }
                 }
                 ui.add_space(14.0);
@@ -168,7 +173,7 @@ impl PasswordManagerApp {
                     RichText::new(
                         "Supported: Proton Pass CSV, Bitwarden, LastPass, Chrome, 1Password CSV, KeePass CSV/XML/KDBX, 1Password 1PUX, and pass stores (gpg required).",
                     )
-                    .color(FAINT)
+                    .color(theme::faint())
                     .size(10.0),
                 );
             });

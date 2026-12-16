@@ -1,0 +1,58 @@
+# Maintainer: pm maintainers <https://github.com/sdm06/password-manager>
+pkgname=pm
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Local-first password manager with a desktop GUI and CLI'
+arch=('x86_64' 'aarch64')
+url='https://github.com/sdm06/password-manager'
+# The source tree does not ship a LICENSE file yet. Replace this with the
+# chosen SPDX identifier before distributing a package.
+license=('custom')
+depends=('gcc-libs')
+makedepends=('cargo' 'rust' 'git')
+source=("$pkgname::git+$url.git")
+sha256sums=('SKIP')
+
+pkgver() {
+    cd "$pkgname"
+    git describe --long --tags --abbrev=7 2>/dev/null |
+        sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g' ||
+        printf '0.1.0.r%s.g%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+build() {
+    cd "$pkgname"
+    cargo build --release --locked
+}
+
+check() {
+    cd "$pkgname"
+    cargo test --locked --no-default-features
+}
+
+package() {
+    cd "$pkgname"
+    install -Dm755 target/release/pm "$pkgdir/usr/bin/pm"
+    install -Dm755 target/release/pm-agent "$pkgdir/usr/bin/pm-agent"
+    install -Dm644 integrations/omarchy/pm.desktop \
+        "$pkgdir/usr/share/applications/pm.desktop"
+    install -Dm644 assets/pm-icon.svg \
+        "$pkgdir/usr/share/icons/hicolor/scalable/apps/pm.svg"
+    install -Dm644 assets/pm-icon.png \
+        "$pkgdir/usr/share/icons/hicolor/256x256/apps/pm.png"
+    install -Dm644 docs/pm.1 "$pkgdir/usr/share/man/man1/pm.1"
+    install -Dm644 integrations/omarchy/systemd/pm-agent.service \
+        "$pkgdir/usr/lib/systemd/user/pm-agent.service"
+    install -Dm644 integrations/omarchy/systemd/pm-agent.socket \
+        "$pkgdir/usr/lib/systemd/user/pm-agent.socket"
+
+    install -d "$pkgdir/usr/share/bash-completion/completions" \
+        "$pkgdir/usr/share/zsh/site-functions" \
+        "$pkgdir/usr/share/fish/vendor_completions.d"
+    "$pkgdir/usr/bin/pm" completions bash \
+        >"$pkgdir/usr/share/bash-completion/completions/pm"
+    "$pkgdir/usr/bin/pm" completions zsh \
+        >"$pkgdir/usr/share/zsh/site-functions/_pm"
+    "$pkgdir/usr/bin/pm" completions fish \
+        >"$pkgdir/usr/share/fish/vendor_completions.d/pm.fish"
+}

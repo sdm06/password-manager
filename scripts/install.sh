@@ -82,8 +82,17 @@ if ! install -m 0755 target/release/pm "$PREFIX/pm"; then
     echo "  sudo install -m 0755 target/release/pm $PREFIX/pm" >&2
     exit 1
 fi
+if [ -f target/release/pm-agent ]; then
+    if ! install -m 0755 target/release/pm-agent "$PREFIX/pm-agent"; then
+        echo "cannot write $PREFIX/pm-agent" >&2
+        exit 1
+    fi
+fi
 
 echo "Installed $PREFIX/pm"
+if [ -f "$PREFIX/pm-agent" ]; then
+    echo "Installed $PREFIX/pm-agent"
+fi
 case ":$PATH:" in
     *":$PREFIX:"*) ;;
     *)

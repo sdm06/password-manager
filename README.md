@@ -15,16 +15,22 @@ A local-first password manager for macOS, Linux, and Windows, written in Rust. I
 ## Project layout
 
 ```text
+assets/              Keyhole Vault desktop icon (SVG and 256 px PNG)
 src/
   main.rs            binary entry point and global --vault handling
-  cli/               subcommands, prompts, and status/inspect reporting
+  bin/pm-agent.rs    the local vault agent binary
+  agent.rs           Unix-socket protocol, peer checks, idle lock
+  cli/               subcommands, picker, prompts, and status/inspect reporting
   gui/               eframe app, views, dialogs, forms, theme, widgets
   importers/         every import adapter, shared CSV columns, Proton CSV export
   vault/             data model, envelope crypto, storage, white-box tests
   clipboard.rs       clipboard copy and safe auto-clear
+  field.rs           shared copyable-field enum for the CLI and agent
   file_io.rs         atomic, owner-only file writes for vaults and exports
   generator.rs       password generation and strength estimation
   paths.rs           ~ expansion for user-supplied paths
+integrations/omarchy/ desktop entry, bar plugin, systemd units, menu snippet
+packaging/PKGBUILD   Arch/Omarchy package recipe
 tests/               public-API integration tests
 ```
 
@@ -36,6 +42,9 @@ Import and export adapters live together in `src/importers/`; the GUI and CLI on
 - Add, list, show, edit, remove, copy, and generate passwords from the CLI.
 - Install a single `pm` command; `pm init`, `pm list`, `pm copy`, and the rest do not need `cargo` once installed.
 - `pm status` prints compact, non-secret vault state for bars, prompts, and scripts; `--format json` emits a Quickshell/Waybar-style module.
+- `pm pick` unlocks once, chooses an entry in the Omarchy menu (or fuzzel, wofi, rofi, fzf), and copies a field without putting a password on a command line.
+- `pm-agent` is an optional Unix-socket service so launchers, the bar, and hotkeys share one unlock; it locks on idle, on `pm lock`, and when the desktop session locks.
+- The GUI follows the current Omarchy theme and keeps the charcoal-and-amber palette as the built-in fallback.
 - Password generator with configurable length/classes, ambiguous-character filtering, and a rough strength meter.
 - Clipboard copy with automatic clear after 30 seconds. The GUI and CLI clear the clipboard only if it still contains the value they copied.
 - Import from Proton Pass, Bitwarden, LastPass, Chrome, KeePass, 1Password, and `pass`.
@@ -61,7 +70,7 @@ CSV and XML exports are plaintext and may be lossy. Proton's ZIP/PGP-encrypted J
 
 ## Install
 
-Install a current stable Rust toolchain first, then build and install the release binary as `pm`:
+Install a current stable Rust toolchain first, then build and install the release binaries (`pm`, plus `pm-agent` on Unix):
 
 ```sh
 ./scripts/install.sh
@@ -104,9 +113,14 @@ pm export-proton ~/Downloads/pm-export.csv
 pm status
 pm status --format json
 pm inspect
+pm pick
+pm pick --field username --launcher fzf
+pm pick-list --format json
+pm lock
+pm completions bash >~/.local/share/bash-completion/completions/pm
 ```
 
-Master passwords and source-database passwords are prompted for, not accepted as command-line arguments. `copy` and `generate --copy` clear the clipboard after 30 seconds by default; `--clear-after 0` disables that. Exported CSV files contain plaintext secrets; the CLI asks before exporting, and `--yes` suppresses the prompt for deliberate scripts.
+Master passwords and source-database passwords are prompted for, not accepted as command-line arguments. `copy`, `pick`, and `generate --copy` clear the clipboard after 30 seconds by default; `--clear-after 0` disables that. Exported CSV files contain plaintext secrets; the CLI asks before exporting, and `--yes` suppresses the prompt for deliberate scripts.
 
 For development, replace `pm` with `cargo run --`; for example, `cargo run -- list`. The installed command and the development build use the same code and vault format.
 
@@ -121,16 +135,29 @@ cargo check --no-default-features
 
 The `gui` Cargo feature is enabled by default. `cargo check --no-default-features`, `cargo test --no-default-features`, and the `--cli-only` installer exercise the CLI-only build.
 
+### Omarchy
+
+On Omarchy 4 (Quattro) and later, one script installs the desktop entry, the Keyhole Vault icon, the `pm(1)` man page, shell completions, the socket-activated `pm-agent` user service, and a Quickshell bar widget with a session-lock hook:
+
+```sh
+./scripts/install-omarchy.sh
+```
+
+It adds the widget with `omarchy bar put sdm.pm --section right` and merges a `Passwords` entry into `~/.config/omarchy/extensions/omarchy-menu.jsonc` without replacing the rest of the file. Use `--no-service`, `--no-bar`, `--no-menu`, `--no-completions`, `--bind` (adds `SUPER + ALT + P` to `pm pick`), or `--prefix DIR` to leave pieces out. Re-running is safe. Details, the agent protocol, the lock/suspend behavior, and the Hyprland window rule are in [docs/omarchy.md](docs/omarchy.md).
+
 ## GUI
 
 The desktop window is built when the default `gui` Cargo feature is enabled. A CLI-only build (`--no-default-features`) leaves out `eframe` and the windowing and graphics dependencies; running `pm` with no subcommand then prints CLI help instead of opening a window.
 
 The desktop window uses a two-pane layout:
 
-- **Entries pane:** filter by title, username, URL, or email; select an entry or start a new one.
-- **Detail pane:** reveal and copy fields, edit an entry, delete it, or open the password generator.
+- **Entries pane:** filter by title, username, URL, or email; monogram cards distinguish entries at a glance; select one or start a new one.
+- **Detail pane:** reveal and copy fields, edit an entry, delete it, or open the password generator. A revealed password hides itself again after 20 seconds.
 - **Import / Export:** choose a source file or `pass` directory, select a format (or let auto-detection decide), and export CSV after the plaintext warning.
 - **Lock:** clears the in-memory vault and form state. The app also locks after five minutes without keyboard or pointer input.
+- **Keyboard:** `Ctrl+F` search, `Ctrl+N` new entry, `Ctrl+S` save, `Ctrl+L` lock, `Esc` closes dialogs, cancels compose/edit, or hides a revealed password.
+- **Theme:** reads `~/.local/state/omarchy/current/theme/colors.toml` and reuses the desktop palette. `PM_THEME=builtin` keeps the project palette; `PM_THEME=/path/to/colors.toml` reads another Omarchy-style file.
+- **Icon:** the window, launcher entry, and hicolor icon all use the Keyhole Vault artwork in `assets/`.
 
 ## macOS app bundle
 
@@ -142,7 +169,7 @@ The icon is generated by `scripts/make-macos-icon.swift`, which draws a terminal
 
 The CI workflow is configured to build and test x86_64 macOS (with a macOS 12 deployment target), Apple Silicon macOS, x86_64 Linux, and x86_64 Windows. The Rust core is portable; the desktop build depends on the platform windowing and graphics stack. Run the workflow and test release artifacts on each supported OS before distributing them; a local macOS build alone does not establish cross-platform compatibility.
 
-On Linux, the GUI uses the `x11` and `wayland` features of `eframe`. Clipboard access uses `arboard`, which needs a working X11 or Wayland clipboard owner. CLI-only builds do not need the GUI development packages.
+On Linux, the GUI uses the `x11` and `wayland` features of `eframe`. Clipboard access uses `arboard`; on Wayland it uses the data-control protocol, so `wl-clipboard` and native apps see the same selection. CLI-only builds do not need the GUI development packages. `pm-agent`, `pm pick`, and the Omarchy integration are Unix-only; Windows uses the CLI and GUI without the local agent.
 
 ## Security notes and known gaps
 
@@ -151,6 +178,7 @@ On Linux, the GUI uses the `x11` and `wayland` features of `eframe`. Clipboard a
 - v1 vaults remain readable. The next successful save upgrades the envelope to v2, which authenticates the header. Keep a backup before the first upgrading save.
 - There is no file locking or merge. Do not write the same vault from the CLI and GUI at the same time; the last writer wins.
 - Best-effort zeroization does not guarantee removal from swap, crash dumps, allocator copies, or the clipboard. Clipboard managers may retain copied secrets.
+- `pm-agent` is a same-user convenience, not a boundary against other processes running as you. It has no TCP/HTTP listener, checks peer credentials, bounds requests, and locks on idle and on session lock.
 - Exported CSV files are unencrypted. Spreadsheet software may execute cells beginning with `=`, `+`, `-`, or `@`. Store exports only in a trusted location and delete them when done.
 - OS keychain integration, biometric unlock, sync, attachments, and browser extensions are not implemented.
 - The format and KDF parameters may change before a stable release.
@@ -164,11 +192,13 @@ Intentionally deferred until the vault, format, and security model are reviewed 
 - OS keychain integration, biometric unlock, and stronger platform-specific secret handling.
 - Additional import/export adapters, including Proton's ZIP/PGP-encrypted JSON export.
 - Attachments, richer custom fields, and per-entry history.
-- **Omarchy/Hyprland and system-wide integration:** a Quickshell bar widget, launcher workflow, `wl-clipboard` support, global hotkeys, and a small clipboard-management helper. See [docs/omarchy.md](docs/omarchy.md).
+- Verification of the Omarchy integration on a second Wayland and an X11 session; the code and packaging are in place.
 - Fuzzing, an independent cryptographic/security audit, and release packaging with signed/notarized builds for macOS, Linux, and Windows.
 
 ## Documentation
 
 - [SECURITY_AUDIT.md](SECURITY_AUDIT.md) — threat model, findings, tests, and residual risks.
-- [docs/omarchy.md](docs/omarchy.md) — planned and available Omarchy/Hyprland and system-wide workflows.
+- [docs/omarchy.md](docs/omarchy.md) — Omarchy/Hyprland/Quickshell integration, the agent, and system-wide workflows.
+- [integrations/omarchy/README.md](integrations/omarchy/README.md) — what the installer puts where and the security notes for the integration.
+- [docs/pm.1](docs/pm.1) — the `pm(1)` man page source.
 

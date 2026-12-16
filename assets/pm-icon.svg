@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="pm vault">
+  <defs>
+    <linearGradient id="vault" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1a1b26"/>
+      <stop offset="1" stop-color="#0e0e14"/>
+    </linearGradient>
+    <linearGradient id="brass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f0c987"/>
+      <stop offset="0.55" stop-color="#e0af68"/>
+      <stop offset="1" stop-color="#c9944f"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Charcoal vault door with a thin terminal-blue rim. -->
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#vault)"/>
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="none" stroke="#7aa2f7" stroke-opacity="0.2" stroke-width="4"/>
+
+  <!-- Vault dial: the "locked by default" idea, readable at 16 px. -->
+  <circle cx="256" cy="232" r="126" fill="none" stroke="url(#brass)" stroke-width="16"/>
+  <g stroke="#e0af68" stroke-opacity="0.4" stroke-width="5" stroke-linecap="round">
+    <line x1="256" y1="88" x2="256" y2="106"/>
+    <line x1="256" y1="358" x2="256" y2="376"/>
+    <line x1="112" y1="232" x2="130" y2="232"/>
+    <line x1="382" y1="232" x2="400" y2="232"/>
+    <line x1="154" y1="130" x2="167" y2="143"/>
+    <line x1="345" y1="321" x2="358" y2="334"/>
+    <line x1="358" y1="130" x2="345" y2="143"/>
+    <line x1="167" y1="321" x2="154" y2="334"/>
+  </g>
+
+  <!-- Keyhole in the centre of the dial. -->
+  <circle cx="256" cy="208" r="38" fill="url(#brass)"/>
+  <path d="M238 236 h36 l12 78 q2 12 -10 12 h-40 q-12 0 -10 -12 z" fill="url(#brass)"/>
+
+  <!-- A quiet terminal prompt keeps the project's CLI identity. -->
+  <path d="M186 408 l34 24 -34 24" fill="none" stroke="#7aa2f7" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="244" y1="456" x2="300" y2="456" stroke="#7aa2f7" stroke-width="16" stroke-linecap="round"/>
+</svg>

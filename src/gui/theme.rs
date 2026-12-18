@@ -3,8 +3,11 @@
 //! On Omarchy the GUI follows the current desktop theme by reading the
 //! generated `colors.toml`. Set `PM_THEME=builtin` to keep the project's
 //! charcoal-and-amber palette, or point `PM_THEME` at another `colors.toml`.
+//!
+//! The desktop window renders through eframe's `glow` backend, so the whole
+//! interface is drawn on the GPU (OpenGL/EGL under Wayland or X11).
 
-use eframe::egui::{self, Color32, Stroke};
+use eframe::egui::{self, Color32, CornerRadius, Stroke};
 use std::{
     collections::HashMap,
     fs,
@@ -15,8 +18,10 @@ use std::{
 pub(super) struct Palette {
     pub(super) bg: Color32,
     pub(super) panel: Color32,
+    pub(super) panel_alt: Color32,
     pub(super) surface: Color32,
     pub(super) surface_hi: Color32,
+    pub(super) border: Color32,
     pub(super) text: Color32,
     pub(super) muted: Color32,
     pub(super) faint: Color32,
@@ -30,8 +35,10 @@ pub(super) struct Palette {
 const BUILTIN: Palette = Palette {
     bg: Color32::from_rgb(11, 15, 21),
     panel: Color32::from_rgb(17, 23, 32),
+    panel_alt: Color32::from_rgb(14, 19, 27),
     surface: Color32::from_rgb(26, 35, 48),
     surface_hi: Color32::from_rgb(36, 47, 63),
+    border: Color32::from_rgb(35, 41, 50),
     text: Color32::from_rgb(220, 226, 234),
     muted: Color32::from_rgb(132, 145, 163),
     faint: Color32::from_rgb(74, 86, 102),
@@ -59,6 +66,9 @@ pub(super) fn surface() -> Color32 {
 }
 pub(super) fn surface_hi() -> Color32 {
     palette().surface_hi
+}
+pub(super) fn border() -> Color32 {
+    palette().border
 }
 pub(super) fn text() -> Color32 {
     palette().text
@@ -89,46 +99,130 @@ pub(super) fn theme_name() -> Option<&'static str> {
 
 /// Accent-washed fill used for selections and active controls.
 pub(super) fn selection_fill() -> Color32 {
-    mix(surface_hi(), amber(), 0.35)
+    mix(surface_hi(), amber(), 0.28)
 }
 
 /// A low-contrast accent tint for cards and badges.
 pub(super) fn accent_tint() -> Color32 {
-    mix(panel(), amber(), 0.14)
+    mix(surface(), amber(), 0.15)
+}
+
+/// A low-contrast danger tint for destructive controls.
+pub(super) fn danger_tint() -> Color32 {
+    mix(surface(), red(), 0.16)
+}
+
+/// A low-contrast success tint.
+pub(super) fn success_tint() -> Color32 {
+    mix(surface(), green(), 0.14)
+}
+
+/// The fill used by a hovered card or list row.
+pub(super) fn hover_fill() -> Color32 {
+    mix(surface(), text(), 0.06)
+}
+
+/// A soft drop shadow shared by cards and modal windows.
+pub(super) fn shadow() -> egui::epaint::Shadow {
+    egui::epaint::Shadow {
+        offset: [0, 6],
+        blur: 18,
+        spread: 0,
+        color: Color32::from_black_alpha(96),
+    }
+}
+
+/// The standard rounded card used for fields and grouped content.
+pub(super) fn card_frame() -> egui::Frame {
+    egui::Frame::new()
+        .fill(surface())
+        .stroke(Stroke::new(1.0_f32, border()))
+        .corner_radius(CornerRadius::same(11))
+        .inner_margin(egui::Margin::symmetric(15, 12))
+}
+
+/// A modal window frame with padding, a border, and a shadow.
+pub(super) fn modal_frame() -> egui::Frame {
+    egui::Frame::new()
+        .fill(panel())
+        .stroke(Stroke::new(1.0_f32, border()))
+        .corner_radius(CornerRadius::same(15))
+        .inner_margin(egui::Margin::symmetric(24, 20))
+        .shadow(shadow())
+}
+
+/// A dimming wash rendered behind modal dialogs.
+pub(super) fn overlay() -> Color32 {
+    Color32::from_black_alpha(130)
 }
 
 pub(super) fn apply_theme(ctx: &egui::Context) {
     let p = palette();
+    let mut style = (*ctx.style()).clone();
     let mut visuals = egui::Visuals::dark();
+
     visuals.panel_fill = p.bg;
     visuals.window_fill = p.panel;
     visuals.extreme_bg_color = p.bg;
-    visuals.faint_bg_color = p.panel;
+    visuals.faint_bg_color = p.panel_alt;
     visuals.code_bg_color = p.surface;
     visuals.override_text_color = Some(p.text);
+    visuals.warn_fg_color = p.amber;
+    visuals.error_fg_color = p.red;
+    visuals.hyperlink_color = p.blue;
     visuals.selection.bg_fill = selection_fill();
     visuals.selection.stroke = Stroke::new(1.0_f32, p.amber);
-    visuals.widgets.noninteractive.bg_fill = p.panel;
-    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, p.surface);
-    visuals.widgets.inactive.bg_fill = p.surface;
-    visuals.widgets.inactive.weak_bg_fill = p.surface;
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, p.panel);
-    visuals.widgets.hovered.bg_fill = p.surface_hi;
-    visuals.widgets.hovered.weak_bg_fill = p.surface_hi;
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, p.faint);
-    visuals.widgets.active.bg_fill = mix(p.surface_hi, p.amber, 0.25);
-    visuals.widgets.active.weak_bg_fill = mix(p.surface_hi, p.amber, 0.25);
-    visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, p.amber);
-    visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, p.amber);
-    visuals.window_stroke = Stroke::new(1.0_f32, p.surface);
-    visuals.window_corner_radius = egui::CornerRadius::same(12);
-    visuals.menu_corner_radius = egui::CornerRadius::same(10);
-    ctx.set_visuals(visuals);
+    visuals.text_cursor.stroke = Stroke::new(1.5_f32, p.amber);
+    visuals.window_stroke = Stroke::new(1.0_f32, p.border);
+    visuals.window_corner_radius = CornerRadius::same(15);
+    visuals.menu_corner_radius = CornerRadius::same(10);
+    visuals.window_shadow = shadow();
+    visuals.popup_shadow = shadow();
+    visuals.striped = false;
 
-    let mut style = (*ctx.style()).clone();
-    style.spacing.item_spacing = egui::vec2(8.0, 7.0);
-    style.spacing.button_padding = egui::vec2(11.0, 6.0);
-    style.spacing.interact_size.y = 30.0;
+    let widgets = &mut visuals.widgets;
+    widgets.noninteractive.bg_fill = p.panel;
+    widgets.noninteractive.weak_bg_fill = p.panel;
+    widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, p.border);
+    widgets.noninteractive.corner_radius = CornerRadius::same(8);
+    widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, p.muted);
+
+    widgets.inactive.bg_fill = p.surface;
+    widgets.inactive.weak_bg_fill = p.surface;
+    widgets.inactive.bg_stroke = Stroke::new(1.0_f32, p.border);
+    widgets.inactive.corner_radius = CornerRadius::same(8);
+    widgets.inactive.fg_stroke = Stroke::new(1.0_f32, p.text);
+
+    widgets.hovered.bg_fill = p.surface_hi;
+    widgets.hovered.weak_bg_fill = p.surface_hi;
+    widgets.hovered.bg_stroke = Stroke::new(1.0_f32, p.faint);
+    widgets.hovered.corner_radius = CornerRadius::same(8);
+    widgets.hovered.fg_stroke = Stroke::new(1.0_f32, p.text);
+
+    widgets.active.bg_fill = mix(p.surface_hi, p.amber, 0.20);
+    widgets.active.weak_bg_fill = mix(p.surface_hi, p.amber, 0.20);
+    widgets.active.bg_stroke = Stroke::new(1.0_f32, p.amber);
+    widgets.active.corner_radius = CornerRadius::same(8);
+    widgets.active.fg_stroke = Stroke::new(1.0_f32, p.amber);
+
+    widgets.open.bg_fill = p.surface_hi;
+    widgets.open.weak_bg_fill = p.surface_hi;
+    widgets.open.bg_stroke = Stroke::new(1.0_f32, p.border);
+    widgets.open.corner_radius = CornerRadius::same(8);
+    widgets.open.fg_stroke = Stroke::new(1.0_f32, p.text);
+
+    style.visuals = visuals;
+    style.spacing.item_spacing = egui::vec2(10.0, 8.0);
+    style.spacing.button_padding = egui::vec2(14.0, 7.0);
+    style.spacing.interact_size = egui::vec2(40.0, 32.0);
+    style.spacing.indent = 20.0;
+    style.spacing.scroll.bar_width = 8.0;
+    style.spacing.scroll.handle_min_length = 24.0;
+    style.spacing.scroll.floating = false;
+    // Use the surface colour for the handle instead of the foreground text
+    // colour, which is far too bright at this size.
+    style.spacing.scroll.foreground_color = false;
+
     style
         .text_styles
         .insert(egui::TextStyle::Body, egui::FontId::proportional(14.0));
@@ -140,10 +234,11 @@ pub(super) fn apply_theme(ctx: &egui::Context) {
         .insert(egui::TextStyle::Small, egui::FontId::proportional(11.0));
     style
         .text_styles
-        .insert(egui::TextStyle::Heading, egui::FontId::proportional(20.0));
+        .insert(egui::TextStyle::Heading, egui::FontId::proportional(22.0));
     style
         .text_styles
-        .insert(egui::TextStyle::Monospace, egui::FontId::monospace(13.0));
+        .insert(egui::TextStyle::Monospace, egui::FontId::monospace(12.5));
+
     ctx.set_style(style);
 }
 
@@ -165,7 +260,7 @@ fn load_palette() -> Palette {
     match palette_from_file(&path) {
         Ok(mut palette) => {
             palette.theme_name = read_theme_name(path.parent());
-            palette
+            palette.derive()
         }
         Err(_) => builtin(),
     }
@@ -175,8 +270,10 @@ fn builtin() -> Palette {
     Palette {
         bg: BUILTIN.bg,
         panel: BUILTIN.panel,
+        panel_alt: BUILTIN.panel_alt,
         surface: BUILTIN.surface,
         surface_hi: BUILTIN.surface_hi,
+        border: BUILTIN.border,
         text: BUILTIN.text,
         muted: BUILTIN.muted,
         faint: BUILTIN.faint,
@@ -185,6 +282,14 @@ fn builtin() -> Palette {
         red: BUILTIN.red,
         green: BUILTIN.green,
         theme_name: None,
+    }
+}
+
+impl Palette {
+    fn derive(mut self) -> Self {
+        self.panel_alt = mix(self.panel, self.bg, 0.5);
+        self.border = mix(self.panel, self.text, 0.10);
+        self
     }
 }
 
@@ -229,8 +334,10 @@ fn palette_from_file(path: &Path) -> anyhow::Result<Palette> {
     Ok(Palette {
         bg,
         panel,
+        panel_alt: BUILTIN.panel_alt,
         surface,
         surface_hi,
+        border: BUILTIN.border,
         text,
         muted: if muted == text { BUILTIN.muted } else { muted },
         faint: if faint == text { BUILTIN.faint } else { faint },
@@ -313,6 +420,21 @@ pub(super) fn mix(left: Color32, right: Color32, amount: f32) -> Color32 {
         channel(left.g(), right.g()),
         channel(left.b(), right.b()),
     )
+}
+
+/// A vertical gradient used behind the lock screen.
+pub(super) fn paint_backdrop(painter: &egui::Painter, rect: egui::Rect) {
+    use egui::{Mesh, Shape};
+    let top = mix(bg(), amber(), 0.045);
+    let bottom = bg();
+    let mut mesh = Mesh::default();
+    mesh.colored_vertex(rect.left_top(), top);
+    mesh.colored_vertex(rect.right_top(), top);
+    mesh.colored_vertex(rect.right_bottom(), bottom);
+    mesh.colored_vertex(rect.left_bottom(), bottom);
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    painter.add(Shape::mesh(mesh));
 }
 
 #[cfg(test)]
